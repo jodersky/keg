@@ -201,7 +201,7 @@ object FormParserTest extends TestSuite:
         try
           FormParser.parseMultipart(
             stream, boundary, TestVisitor(),
-            maxFileSize = 1000
+            maxUploadSize = 1000
           )
           sys.error("Should have thrown FormTooLargeException")
         catch
@@ -303,11 +303,11 @@ object FormParserTest extends TestSuite:
         val (_, filename, _) = visitor.files(0)
         assert(filename == "tëst_你好.txt")
 
-      test("non-ascii filename via RFC 5987"):
+      test("filename* (RFC 5987) is ignored, as required by RFC 7578"):
         val boundary = "----WebKitFormBoundary7MA4YWxkTrZu0gW"
         val body = (
           "------WebKitFormBoundary7MA4YWxkTrZu0gW\r\n" +
-          "Content-Disposition: form-data; name=\"file\"; filename*=UTF-8''t%C3%ABst_%E4%BD%A0%E5%A5%BD.txt\r\n" +
+          "Content-Disposition: form-data; name=\"file\"; filename*=bogus''%zz; filename=\"tëst_你好.txt\"\r\n" +
           "Content-Type: text/plain\r\n" +
           "\r\n" +
           "content\r\n" +
@@ -400,3 +400,114 @@ object FormParserTest extends TestSuite:
         val stream = new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8))
         assertThrows[FormParser.FormTooLargeException]:
           FormParser.parseMultipart(stream, boundary, TestVisitor(), maxSize = 100)
+
+    // Regression tests for issues found in review.
+    test("review"):
+      def url(s: String, maxSize: Long = 30 * 1024) =
+        FormParser.parseUrlEncoded(new ByteArrayInputStream(s.getBytes(StandardCharsets.UTF_8)), TestVisitor(), maxSize)
+      def multipart(contentType: String, body: String, maxSize: Long = 10 * 1024, maxUploadSize: Long = 1024) =
+        val visitor = TestVisitor()
+        FormParser.parse(new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)), contentType, visitor, maxSize, maxUploadSize)
+        visitor
+      def part(disposition: String, content: String) =
+        s"--XX\r\nContent-Disposition: $disposition\r\n\r\n$content\r\n"
+      val ct = "multipart/form-data; boundary=XX"
+
+      test("url-encoded size limit covers the whole body"):
+        // the limit used to be reset at every '='
+        val body = (0 until 200).map(i => s"k$i=v$i").mkString("&")
+        assert(body.length > 1000)
+        assertThrows[FormParser.FormTooLargeException](url(body, maxSize = 1000))
+
+      test("url-encoded value containing '='"):
+        assert(url("token=abc==&a=b=c") == Seq("token" -> "abc==", "a" -> "b=c"))
+
+      test("url-encoded empty sequences are skipped"):
+        assert(url("&a=1&&b=2&") == Seq("a" -> "1", "b" -> "2"))
+        assert(url("&&&") == Seq())
+
+      test("url-encoded raw UTF-8 is decoded as UTF-8"):
+        assert(url("name=José+Ä%C3%A4") == Seq("name" -> "José Ää"))
+
+      test("url-encoded invalid UTF-8 is replaced"):
+        assert(url("a=%FF") == Seq("a" -> "\uFFFD"))
+
+      test("url-encoded truncated escape"):
+        assertThrows[FormParser.InvalidFormEncodingException](url("a=%4"))
+        assertThrows[FormParser.InvalidFormEncodingException](url("a=%"))
+
+      test("total upload size is limited across files"):
+        val body = part("form-data; name=\"a\"; filename=\"a\"", "x" * 600) +
+          part("form-data; name=\"b\"; filename=\"b\"", "x" * 600) + "--XX--\r\n"
+        val e = assertThrows[FormParser.FormTooLargeException](multipart(ct, body, maxUploadSize = 1000))
+        assert(e.maxSize == 1000)
+        assert(e.bytesRead > 1000)
+        // each file alone is fine
+        multipart(ct, part("form-data; name=\"a\"; filename=\"a\"", "x" * 600) + "--XX--\r\n", maxUploadSize = 1000)
+
+      test("boundary with other parameters"):
+        val v = multipart("multipart/form-data; boundary=XX; charset=utf-8", part("form-data; name=\"a\"", "1") + "--XX--\r\n")
+        assert(v.visitEnd() == Seq("a" -> "1"))
+
+      test("quoted boundary"):
+        val v = multipart("multipart/form-data; boundary=\"XX\"", part("form-data; name=\"a\"", "1") + "--XX--\r\n")
+        assert(v.visitEnd() == Seq("a" -> "1"))
+
+      test("content type and parameter names are case-insensitive"):
+        val v = multipart("Multipart/Form-Data; Boundary=XX", part("form-data; name=\"a\"", "1") + "--XX--\r\n")
+        assert(v.visitEnd() == Seq("a" -> "1"))
+
+      test("invalid boundaries are rejected"):
+        assertThrows[FormParser.InvalidFormEncodingException](multipart("multipart/form-data; boundary=", "--\r\n"))
+        assertThrows[FormParser.InvalidFormEncodingException](multipart("multipart/form-data; boundary=" + "x" * 71, ""))
+        assertThrows[FormParser.InvalidFormEncodingException](multipart("multipart/form-data", ""))
+
+      test("field names are not URL-decoded"):
+        val v = multipart(ct, part("form-data; name=\"c++ 100%\"", "1") + "--XX--\r\n")
+        assert(v.visitEnd() == Seq("c++ 100%" -> "1"))
+
+      test("browser escapes in names and filenames are decoded"):
+        val v = multipart(ct, part("form-data; name=\"a%22b%0Ac\"; filename=\"x%22y.txt\"", "1") + "--XX--\r\n")
+        assert(v.files == Seq(("a\"b\nc", "x\"y.txt", "1")))
+
+      test("escaped quote in filename"):
+        val v = multipart(ct, part("form-data; name=\"f\"; filename=\"say \\\"hi\\\".txt\"", "1") + "--XX--\r\n")
+        assert(v.files.map(_._2) == Seq("say \"hi\".txt"))
+
+      test("backslashes in filenames are kept"):
+        val v = multipart(ct, part("form-data; name=\"f\"; filename=\"a\\b.txt\"", "1") + "--XX--\r\n")
+        assert(v.files.map(_._2) == Seq("a\\b.txt"))
+
+      test("parameters in any order and with any spacing"):
+        val v = multipart(ct, part("form-data;filename=\"x.txt\";  name=f", "1") + "--XX--\r\n")
+        assert(v.files == Seq(("f", "x.txt", "1")))
+
+      test("final boundary at end of stream"):
+        val v = multipart(ct, part("form-data; name=\"a\"", "1") + "--XX--")
+        assert(v.visitEnd() == Seq("a" -> "1"))
+
+      test("final boundary followed by an epilogue"):
+        val v = multipart(ct, part("form-data; name=\"a\"", "1") + "--XX--\r\nthis is ignored")
+        assert(v.visitEnd() == Seq("a" -> "1"))
+
+      test("transport padding after a boundary"):
+        val v = multipart(ct, "--XX  \r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--XX \t\r\n" +
+          "Content-Disposition: form-data; name=\"b\"\r\n\r\n2\r\n--XX--\r\n")
+        assert(v.visitEnd() == Seq("a" -> "1", "b" -> "2"))
+
+      test("empty form"):
+        assert(multipart(ct, "--XX--\r\n").visitEnd() == Seq())
+
+      test("missing final boundary"):
+        assertThrows[FormParser.InvalidFormEncodingException](multipart(ct, part("form-data; name=\"a\"", "1")))
+
+      test("stream ending inside a boundary"):
+        assertThrows[FormParser.InvalidFormEncodingException](
+          multipart(ct, "--XX\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--X"))
+
+      test("missing name"):
+        assertThrows[FormParser.InvalidFormEncodingException](multipart(ct, part("form-data; filename=\"x\"", "1") + "--XX--\r\n"))
+
+      test("other disposition types are rejected"):
+        assertThrows[FormParser.InvalidFormEncodingException](multipart(ct, part("attachment; name=\"a\"", "1") + "--XX--\r\n"))
+

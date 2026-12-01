@@ -231,7 +231,7 @@ trait StandardFroms extends BaseApi:
           req.headers.get("content-type").getOrElse("application/x-www-form-urlencoded"),
           visitor,
           maxSize = 30*1024, // 30 KB
-          maxFileSize = 100*1024*1024 // 100 MB
+          maxUploadSize = 100*1024*1024 // 100 MB, all files together
         ) match
           case Left(_: keg.forms.FormParser.FormTooLargeException) =>
             Result.Abort(413, "Form part is too large")
@@ -244,7 +244,7 @@ trait StandardFroms extends BaseApi:
         Result.Abort(400, "Multipart form data is not supported by this endpoint")
 
   /** Directory for storing uploaded files. */
-  def uploadDir: java.nio.file.Path = java.nio.file.Files.createTempDirectory("keg-uploads-")
+  def uploadDir: java.nio.file.Path = keg.model.UploadFormData.defaultDir
 
   given UploadFormFromRequest: FromRequest[keg.model.UploadFormData] with
     def fromRequest(req: Request, ctx: Context): Result[keg.model.UploadFormData] =
@@ -254,7 +254,7 @@ trait StandardFroms extends BaseApi:
         req.headers.get("content-type").getOrElse("application/x-www-form-urlencoded"),
         visitor,
         maxSize = 30*1024, // 30 KB
-        maxFileSize = 100*1024*1024 // 100 MB
+        maxUploadSize = 100*1024*1024 // 100 MB, all files together
       ) match
         case Left(_: keg.forms.FormParser.FormTooLargeException) =>
           Result.Abort(413, "Upload form part is too large")

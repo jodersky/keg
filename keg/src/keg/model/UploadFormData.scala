@@ -2,9 +2,10 @@ package keg.model
 
 /** Form data which supports file uploads.
   *
-  * As of now, uploaded files are deleted when they are garbage collected, but
-  * this may change in the future if we ever need to revisit lifecycle
-  * management of request data.
+  * Uploaded files are stored in temporary files. A temporary file is deleted
+  * once its `Path` object (`File.path`) is no longer referenced and has been
+  * garbage collected, and at the latest when the process exits. To keep an
+  * upload, move or copy the file while you still hold its `path`.
   */
 case class UploadFormData(
   fields: Map[String, String],
@@ -14,7 +15,32 @@ case class UploadFormData(
 object UploadFormData:
   private val cleaner = java.lang.ref.Cleaner.create()
 
+  // Defined here rather than in Builder, so that the action cannot capture the
+  // builder (and through it the Path): the Cleaner holds actions strongly, so
+  // that would keep the file forever.
+  private def deleteAction(path: String): Runnable =
+    () => java.nio.file.Files.deleteIfExists(java.nio.file.Paths.get(path))
+
+  /** An uploaded file.
+    *
+    * @param filename the name of the file as sent by the client. It is
+    *   untrusted input: browsers send only the base name, but other clients can
+    *   send anything, such as `../../etc/passwd`. Never use it as a path
+    *   without sanitizing it.
+    * @param path where the file's contents are stored, see [[UploadFormData]]
+    */
   case class File(filename: String, path: java.nio.file.Path)
+
+  /** The directory for uploads, shared by all requests of this process. It is
+    * removed with its contents when the process exits. */
+  lazy val defaultDir: java.nio.file.Path =
+    val dir = java.nio.file.Files.createTempDirectory("keg-uploads-")
+    val cleanup: Runnable = () =>
+      val files = dir.toFile.listFiles()
+      if files != null then files.foreach(_.delete())
+      dir.toFile.delete()
+    Runtime.getRuntime.addShutdownHook(Thread(cleanup))
+    dir
 
   class Builder(dir: java.nio.file.Path) extends keg.forms.FormVisitor[UploadFormData]:
     private val fields = scala.collection.mutable.Map.empty[String, String]
@@ -26,9 +52,9 @@ object UploadFormData:
 
     override def visitFileBegin(name: String, filename: String): java.io.OutputStream =
       val path = java.nio.file.Files.createTempFile(dir, "upload-", ".tmp")
-      path.toFile.deleteOnExit()
       files += name -> File(filename, path)
-      cleaner.register(this, () => java.nio.file.Files.deleteIfExists(path))
+      // Tied to the Path object itself, which the result keeps referencing.
+      cleaner.register(path, deleteAction(path.toString))
       stream = java.nio.file.Files.newOutputStream(path)
       stream
 
