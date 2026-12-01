@@ -59,6 +59,26 @@ object WebAppUtilTest extends TestSuite:
       test("handles invalid Origin URI"):
         assert(!WebAppUtil.checkCsrf("POST", MultiDict(Map("origin" -> List("not a valid uri"), "host" -> List("example.com"))), Set.empty))
 
+    test("checkWebsocketOrigin"):
+      def headers(kv: (String, String)*) = MultiDict(kv.map((k, v) => k -> List(v)).toMap)
+      test("allows non-browser clients"):
+        assert(WebAppUtil.checkWebsocketOrigin(headers("host" -> "example.com"), Set.empty))
+      test("allows the same origin"):
+        assert(WebAppUtil.checkWebsocketOrigin(headers("origin" -> "https://example.com", "host" -> "example.com"), Set.empty))
+        assert(WebAppUtil.checkWebsocketOrigin(headers("origin" -> "http://localhost:8080", "host" -> "localhost:8080"), Set.empty))
+      test("blocks other origins"):
+        assert(!WebAppUtil.checkWebsocketOrigin(headers("origin" -> "https://evil.com", "host" -> "example.com"), Set.empty))
+        assert(!WebAppUtil.checkWebsocketOrigin(headers("origin" -> "https://evil.example.com", "host" -> "example.com"), Set.empty))
+        assert(!WebAppUtil.checkWebsocketOrigin(headers("origin" -> "http://example.com:8080", "host" -> "example.com:9090"), Set.empty))
+        assert(!WebAppUtil.checkWebsocketOrigin(headers("origin" -> "null", "host" -> "example.com"), Set.empty))
+      test("allows origins in the allowed list"):
+        assert(WebAppUtil.checkWebsocketOrigin(headers("origin" -> "https://partner.com", "host" -> "example.com"), Set("https://partner.com")))
+      test("blocks a missing or malformed Host"):
+        assert(!WebAppUtil.checkWebsocketOrigin(headers("origin" -> "https://example.com"), Set.empty))
+        assert(!WebAppUtil.checkWebsocketOrigin(headers("origin" -> "https://example.com", "host" -> "a b"), Set.empty))
+      test("blocks an invalid Origin"):
+        assert(!WebAppUtil.checkWebsocketOrigin(headers("origin" -> "not a valid uri", "host" -> "example.com"), Set.empty))
+
     test("signMap and verifyMap"):
       val secret = Secret.check(Secret.random())
       val futureTime = System.currentTimeMillis() / 1000L + 3600

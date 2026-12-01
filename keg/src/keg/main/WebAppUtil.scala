@@ -78,6 +78,38 @@ object WebAppUtil:
 
   end checkCsrf
 
+  /** Check if a websocket handshake is allowed, to prevent cross-site
+    * WebSocket hijacking: a page on another origin opening a websocket with the
+    * user's cookies, over which it could read and send messages.
+    *
+    * `checkCsrf` does not cover this, since handshakes are GET requests.
+    * Browsers always send an Origin header with them. The handshake is allowed
+    * if there is no Origin header (i.e. the client is not a browser), if the
+    * Origin is in `allowedOrigins`, or if it matches the Host header. This is
+    * the default rule of Go's gorilla/websocket, plus the allowed list.
+    *
+    * Only call this for requests that are actually upgraded.
+    */
+  def checkWebsocketOrigin(
+      headers: MultiDict[String, String],
+      allowedOrigins: Set[String]
+  ): Boolean =
+    headers.get("origin") match
+      case None => true
+      case Some(origin) if allowedOrigins.contains(origin) => true
+      case Some(origin) =>
+        // Same comparison as in checkCsrf: host and port, with a missing port
+        // being the scheme's default.
+        try
+          val originUrl = new java.net.URI(origin)
+          val hostUrl = new java.net.URI(null, headers.get("host").getOrElse(""), null, null, null).parseServerAuthority()
+          def port(p: Int) = if p != -1 then p else defaultPort(originUrl.getScheme())
+          originUrl.getHost() != null && hostUrl.getHost() != null &&
+            originUrl.getHost().equalsIgnoreCase(hostUrl.getHost()) &&
+            port(originUrl.getPort()) == port(hostUrl.getPort())
+        catch
+          case _: Exception => false
+
   private def defaultPort(scheme: String): Int = scheme match
     case "http"  => 80
     case "https" => 443

@@ -96,7 +96,12 @@ case class Server(
     try
       if !WebAppUtil.checkCsrf(req.method, req.headers, csrfAllowedOrigins) then
         throw AbortException(403, "CSRF validation failed")
-      ep.invoke(req)
+      ep.invoke(req) match
+        // Checked here rather than in checkCsrf, so that only requests that are
+        // actually upgraded pay for it. The websocket handler has not run yet.
+        case _: WsResponse if !WebAppUtil.checkWebsocketOrigin(req.headers, csrfAllowedOrigins) =>
+          throw AbortException(403, "Cross-origin websocket handshake rejected")
+        case response => response
     catch
       case scala.util.control.NonFatal(e) =>
         recovery.invoke(req, e, Some(ep))

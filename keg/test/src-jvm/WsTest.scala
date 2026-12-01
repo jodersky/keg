@@ -328,3 +328,19 @@ object WsTest extends TestSuite:
           assert(early == None)
           assert(status == keg.Ws.CloseStatus(1006, ""))
         finally socket.close()
+
+    test("cross-origin handshakes are rejected before the handler runs"):
+      val handlerRan = java.util.concurrent.atomic.AtomicBoolean(false)
+      withServer(conn => handlerRan.set(true)): port =>
+        def connect(origin: String) =
+          HttpClient.newHttpClient().newWebSocketBuilder()
+            .header("Origin", origin)
+            .buildAsync(URI.create(s"ws://localhost:$port/ws"), new WebSocket.Listener {})
+
+        val ex = assertThrows[java.util.concurrent.ExecutionException](connect("https://evil.com").get())
+        val handshake = ex.getCause.asInstanceOf[java.net.http.WebSocketHandshakeException]
+        assert(handshake.getResponse.statusCode() == 403)
+        assert(!handlerRan.get())
+
+        // the same origin is fine
+        connect(s"http://localhost:$port").get()
