@@ -39,6 +39,25 @@ impose how you build your application.
 Keg is NOT a full-featured framework, which imposes an application structure,
 such as Django or Play! You can use it as a library if you like.
 
+## Installation
+
+Keg is published to Maven Central. With [Mill](https://mill-build.org), add it
+to your module's dependencies:
+
+```scala
+mvn"io.crashbox::keg::0.3.0"
+```
+
+Keg is available for Scala on the JVM and Native (see below on limitations of
+the native HTTP backend).
+
+Optional extras, such as metrics and request logging interceptors, are in a
+separate artifact:
+
+```scala
+mvn"io.crashbox::keg-contrib:0.3.0"
+```
+
 ## Feature overview
 
 - [Basics](#basics)
