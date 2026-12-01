@@ -73,6 +73,22 @@ enum Result[+A]:
     case Abort(code, message) => Abort(code, message)
     case Respond(response) => Respond(response)
 
+/** Maximum sizes of request bodies, used by the standard `FromRequest`s of a
+  * config trait. Override `limits` in a config trait to change them.
+  *
+  * @param maxBodySize the maximum size of bodies read as a whole or as a
+  *   stream: `String`, `Array[Byte]`, `InputStream`, `geny.Readable` and JSON
+  * @param maxFormSize the maximum size of url-encoded forms, and of everything
+  *   except file contents in multipart forms (part headers and field values)
+  * @param maxUploadSize the maximum size of all files of a multipart form
+  *   together
+  */
+case class BodyLimits(
+    maxBodySize: Long = Request.DefaultMaxBodySize,
+    maxFormSize: Long = 30 * 1024,
+    maxUploadSize: Long = 100 * 1024 * 1024
+)
+
 trait BaseApi:
 
   /** A type representing a "shared" context between all `FromRequest`s.
@@ -170,6 +186,16 @@ trait BaseApi:
 
 trait StandardFroms extends BaseApi:
 
+  /** The maximum sizes of request bodies read by the standard `FromRequest`s.
+    *
+    * Override it to change them for all endpoints of this config trait, e.g.
+    * `override def limits = super.limits.copy(maxUploadSize = 1L << 30)`. To
+    * change them for only some endpoints, use a second config object for
+    * those, since endpoints use the `FromRequest`s of the object they are
+    * annotated with (`@uploads.post` vs `@app.post`).
+    */
+  def limits: BodyLimits = BodyLimits()
+
   given StringFromPath: FromPath[String] with
     def fromPath(path: String, ctx: Context): Result[String] = Result.Continue(path)
 
@@ -230,8 +256,8 @@ trait StandardFroms extends BaseApi:
           req.getBody(),
           req.headers.get("content-type").getOrElse("application/x-www-form-urlencoded"),
           visitor,
-          maxSize = 30*1024, // 30 KB
-          maxUploadSize = 100*1024*1024 // 100 MB, all files together
+          maxSize = limits.maxFormSize,
+          maxUploadSize = limits.maxUploadSize
         ) match
           case Left(_: keg.forms.FormParser.FormTooLargeException) =>
             Result.Abort(413, "Form part is too large")
@@ -253,8 +279,8 @@ trait StandardFroms extends BaseApi:
         req.getBody(),
         req.headers.get("content-type").getOrElse("application/x-www-form-urlencoded"),
         visitor,
-        maxSize = 30*1024, // 30 KB
-        maxUploadSize = 100*1024*1024 // 100 MB, all files together
+        maxSize = limits.maxFormSize,
+        maxUploadSize = limits.maxUploadSize
       ) match
         case Left(_: keg.forms.FormParser.FormTooLargeException) =>
           Result.Abort(413, "Upload form part is too large")
@@ -266,25 +292,31 @@ trait StandardFroms extends BaseApi:
   given StringFromRequest: FromRequest[String] with
     def fromRequest(req: Request, ctx: Context): Result[String] =
       try
-        val text = req.text()
+        val text = req.text(limits.maxBodySize)
         Result.Continue(text)
-      catch case _: Exception => Result.Abort(400, "Request body is not valid UTF-8")
+      catch
+        case e: keg.main.AbortException => Result.Abort(e.code, e.message) // e.g. too large
+        case _: Exception => Result.Abort(400, "Invalid request body")
 
   given ByteArrayFromRequest: FromRequest[Array[Byte]] with
     def fromRequest(req: Request, ctx: Context): Result[Array[Byte]] =
-      try Result.Continue(req.bytes())
-      catch case _: Exception => Result.Abort(400, "Invalid request body")
+      try Result.Continue(req.bytes(limits.maxBodySize))
+      catch
+        case e: keg.main.AbortException => Result.Abort(e.code, e.message) // e.g. too large
+        case _: Exception => Result.Abort(400, "Invalid request body")
 
   given ReadableFromRequest: FromRequest[geny.Readable] with
     def fromRequest(req: Request, ctx: Context): Result[geny.Readable] =
       val readable = new geny.Readable:
-        def readBytesThrough[T](f: InputStream => T): T = f(req.body())
+        def readBytesThrough[T](f: InputStream => T): T = f(req.body(limits.maxBodySize))
       Result.Continue(readable)
 
   given InputStreamFromRequest: FromRequest[InputStream] with
     def fromRequest(req: Request, ctx: Context): Result[InputStream] =
-      try Result.Continue(req.body())
-      catch case _: Exception => Result.Abort(400, "Invalid request body")
+      try Result.Continue(req.body(limits.maxBodySize))
+      catch
+        case e: keg.main.AbortException => Result.Abort(e.code, e.message) // e.g. too large
+        case _: Exception => Result.Abort(400, "Invalid request body")
 
   given dataToResponse: ToResponse[Data] with
     def toResponse(data: Data, ctx: Context): RawResponse = Response(data)
@@ -310,9 +342,13 @@ trait ExtraFroms extends StandardFroms:
   given jsonValueFromRequest: FromRequest[ujson.Value] with
     def fromRequest(req: Request, ctx: Context): Result[ujson.Value] =
       try
-        val json = ujson.read(req.body())
+        // Read the body before parsing, so that a body which is too large is
+        // reported as such (413) rather than as a parse error: the parser
+        // would wrap the exception thrown by the stream.
+        val json = ujson.read(req.bytes(limits.maxBodySize))
         Result.Continue(json)
       catch
+        case e: keg.main.AbortException => Result.Abort(e.code, e.message) // e.g. too large
         case e: ujson.ParseException =>
           Result.Abort(400, s"Invalid JSON: ${e.getMessage}")
         case e: Exception =>
@@ -335,9 +371,11 @@ trait ExtraFroms extends StandardFroms:
   given jsonFromRequest[A](using upickle.default.Reader[A]): FromRequest[A] with
     def fromRequest(req: Request, ctx: Context): Result[A] =
       try
-        val obj = upickle.default.read[A](req.body())
+        // read the body first, see jsonValueFromRequest
+        val obj = upickle.default.read[A](req.bytes(limits.maxBodySize))
         Result.Continue(obj)
       catch
+        case e: keg.main.AbortException => Result.Abort(e.code, e.message) // e.g. too large
         case e: upickle.core.AbortException =>
           Result.Abort(400, s"Invalid JSON: ${e.getMessage}")
         case e: Exception =>

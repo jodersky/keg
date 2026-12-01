@@ -36,6 +36,7 @@ export default.ToResponse
 export keg.derivation.routes
 export keg.derivation.Result
 export keg.derivation.Api
+export keg.derivation.BodyLimits
 
 // export keg.forms.FormResult
 export keg.forms.FormData

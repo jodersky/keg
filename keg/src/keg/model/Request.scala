@@ -57,17 +57,30 @@ case class Request(
     else keg.util.Util.decodeQueryString(queryString)
 
   /** Returns the request body as an InputStream, limited to the specified
-    * maximum size. */
+    * maximum size.
+    *
+    * @throws keg.main.AbortException with code 413 (Payload Too Large), right
+    *   away if the request declares a larger Content-Length, or else from the
+    *   stream, once it has read more than `maxSize` bytes.
+    */
   def body(maxSize: Long = Request.DefaultMaxBodySize): java.io.InputStream =
-    new Request.LimitedInputStream(getBody(), maxSize)
+    headers.get("content-length").flatMap(_.trim.toLongOption) match
+      case Some(length) if length > maxSize => throw Request.tooLarge(maxSize)
+      case _ => new Request.LimitedInputStream(getBody(), maxSize)
 
   /** Consumes the request body and returns it as a String, limited to the
-    * specified maximum size and using the specified charset. */
+    * specified maximum size and using the specified charset.
+    *
+    * @throws keg.main.AbortException (413) if the body is larger, see `body`
+    */
   def text(maxSize: Long = Request.DefaultMaxBodySize, charset: String = "UTF-8"): String =
     new String(body(maxSize).readAllBytes(), charset)
 
   /** Consumes the request body and returns it as a byte array, limited to the
-    * specified maximum size. */
+    * specified maximum size.
+    *
+    * @throws keg.main.AbortException (413) if the body is larger, see `body`
+    */
   def bytes(maxSize: Long = Request.DefaultMaxBodySize): Array[Byte] =
     body(maxSize).readAllBytes()
 
@@ -79,19 +92,31 @@ object Request:
   // `request.body(maxSize)`.
   val DefaultMaxBodySize: Long = 30 * 1024
 
+  private[model] def tooLarge(maxSize: Long) =
+    keg.main.AbortException(413, s"Request body exceeds the maximum size of $maxSize bytes")
+
+  /** Reads at most `maxSize` bytes. If the underlying stream has more, it
+    * throws an AbortException (413) rather than ending early: a truncated body
+    * must never be mistaken for a complete one. */
   private[model] class LimitedInputStream(underlying: java.io.InputStream, maxSize: Long)
       extends java.io.InputStream:
     private var bytesRead = 0L
 
+    // At the limit: fine if the body ends here, an error if there is more.
+    private def atLimit(): Int =
+      if underlying.read() != -1 then throw tooLarge(maxSize)
+      -1
+
     override def read(): Int =
-      if bytesRead >= maxSize then return -1
+      if bytesRead >= maxSize then return atLimit()
       val b = underlying.read()
       if b != -1 then bytesRead += 1
       b
 
     override def read(buf: Array[Byte], off: Int, len: Int): Int =
-      if bytesRead >= maxSize then return -1
-      val n = underlying.read(buf, off, math.min(len, (maxSize - bytesRead).toInt))
+      if len == 0 then return 0
+      if bytesRead >= maxSize then return atLimit()
+      val n = underlying.read(buf, off, math.min(len.toLong, maxSize - bytesRead).toInt)
       if n > 0 then bytesRead += n
       n
 
