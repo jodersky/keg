@@ -511,3 +511,13 @@ object FormParserTest extends TestSuite:
       test("other disposition types are rejected"):
         assertThrows[FormParser.InvalidFormEncodingException](multipart(ct, part("attachment; name=\"a\"", "1") + "--XX--\r\n"))
 
+    test("FormDataVisitor keeps duplicate fields"):
+      val data = FormParser.parse(
+        new ByteArrayInputStream("topping=cheese&size=L&topping=olives".getBytes(StandardCharsets.UTF_8)),
+        "application/x-www-form-urlencoded",
+        keg.forms.FormDataVisitor()
+      )
+      assert(data.fields("topping") == "cheese")
+      assert(data.fields.getAll("topping").toSeq == Seq("cheese", "olives"))
+      assert(data.fields("size") == "L")
+

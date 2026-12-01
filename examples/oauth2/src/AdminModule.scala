@@ -388,7 +388,7 @@ class AdminModule(
 
   @app.patch("/admin/users/:id")
   def userFieldPatch(canAdmin: CanAdmin, id: String, form: keg.FormData) =
-    val (field, value) = form.fields.head
+    val (field, value) = form.fields.items.head
     val updated = userInfoRepo.modify(id): user =>
       field match
         case "email" => user.copy(email = value.trim)
@@ -747,7 +747,7 @@ class AdminModule(
 
   @app.patch("/admin/clients/:id")
   def clientFieldPatch(canAdmin: CanAdmin, id: String, form: keg.FormData) =
-    val (field, value) = form.fields.head
+    val (field, value) = form.fields.items.head
 
     def parseInterval(s: String): Either[String, Option[scala.concurrent.duration.Duration]] =
       s.trim match

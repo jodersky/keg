@@ -48,3 +48,10 @@ case class MultiDict[K, V](underlying: collection.Map[K, Iterable[V]]):
 
 object MultiDict:
   def empty[K, V]: MultiDict[K, V] = MultiDict(Map.empty)
+
+  /** Builds a multidict from key-value pairs. The values of each key keep the
+    * order in which they appear in `pairs`. */
+  def fromPairs[K, V](pairs: Iterable[(K, V)]): MultiDict[K, V] =
+    // toSeq: groupMap builds values with the factory of `pairs`, which may be
+    // a mutable collection
+    MultiDict(pairs.groupMap(_._1)(_._2).map((k, vs) => k -> vs.toSeq))

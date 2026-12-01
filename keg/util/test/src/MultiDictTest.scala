@@ -4,6 +4,12 @@ import utest.*
 object MultiDictTest extends TestSuite:
 
   val tests = Tests:
+    test("fromPairs keeps the order of values"):
+      val md = MultiDict.fromPairs(Seq("a" -> 1, "b" -> 2, "a" -> 3, "a" -> 4))
+      assert(md.getAll("a").toSeq == Seq(1, 3, 4))
+      assert(md("a") == 1)
+      assert(md.getAll("b").toSeq == Seq(2))
+      assert(MultiDict.fromPairs(Seq.empty[(String, Int)]).isEmpty)
     test("get returns first value"):
       val md = MultiDict(Map("a" -> Seq(1, 2, 3), "b" -> Seq(4, 5)))
       assert(md.get("a") == Some(1))

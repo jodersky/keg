@@ -6,10 +6,15 @@ package keg.model
   * once its `Path` object (`File.path`) is no longer referenced and has been
   * garbage collected, and at the latest when the process exits. To keep an
   * upload, move or copy the file while you still hold its `path`.
+  *
+  * Several fields or files may have the same name, for example with
+  * `<input type="file" multiple>`. `files(name)` and `files.get(name)` return
+  * the first one; `files.getAll(name)` returns all of them, in order. The same
+  * goes for `fields`.
   */
 case class UploadFormData(
-  fields: Map[String, String],
-  files: Map[String, UploadFormData.File]
+  fields: keg.util.MultiDict[String, String],
+  files: keg.util.MultiDict[String, UploadFormData.File]
 )
 
 object UploadFormData:
@@ -43,8 +48,8 @@ object UploadFormData:
     dir
 
   class Builder(dir: java.nio.file.Path) extends keg.forms.FormVisitor[UploadFormData]:
-    private val fields = scala.collection.mutable.Map.empty[String, String]
-    private val files = scala.collection.mutable.Map.empty[String, File]
+    private val fields = scala.collection.mutable.ListBuffer.empty[(String, String)]
+    private val files = scala.collection.mutable.ListBuffer.empty[(String, File)]
     private var stream: java.io.OutputStream = scala.compiletime.uninitialized
 
     override def visitField(name: String, value: String): Unit =
@@ -64,4 +69,4 @@ object UploadFormData:
         stream = null
 
     override def visitEnd(): UploadFormData =
-      UploadFormData(fields.toMap, files.toMap)
+      UploadFormData(keg.util.MultiDict.fromPairs(fields), keg.util.MultiDict.fromPairs(files))

@@ -1,7 +1,7 @@
 package keg.forms
 
 class FormDataVisitor() extends FormVisitor[FormData]:
-  private val fields = scala.collection.mutable.Map.empty[String, String]
+  private val fields = scala.collection.mutable.ListBuffer.empty[(String, String)]
 
   override def visitField(name: String, value: String): Unit =
     fields += name -> value
@@ -12,4 +12,4 @@ class FormDataVisitor() extends FormVisitor[FormData]:
   override def visitFileEnd(): Unit = ()
 
   override def visitEnd(): FormData =
-    FormData(fields.toMap)
+    FormData(keg.util.MultiDict.fromPairs(fields))
