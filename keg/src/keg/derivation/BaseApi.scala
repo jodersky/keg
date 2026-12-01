@@ -1,0 +1,86 @@
+package keg.derivation
+
+import keg.model.Request
+
+trait BaseApi:
+
+  /** A type representing a "shared" context between all `FromRequest`s.
+    * Essentially, this type will be instantiated once per request, and will
+    * then be passed to any `FromRequest` instances.
+    *
+    * The context type is intended to be used to store data accessed by all
+    * endpoints, specifically data which is expensive to compute and likely
+    * accessed by many `FromRequest`s per endpoint. Example: user authentication
+    * information.
+    *
+    * On a logical level, the context type sits between interceptors and
+    * individual `FromRequest`.
+    */
+  type Context
+
+  /** Create a context from a request.
+    *
+    * This method is called by the endpoint macro, and is intended to be
+    * implemented by the user.
+    */
+  def parseContext(request: Request): Context
+
+  /** Type class for extracting values from a path segment. */
+  trait FromPath[+A]:
+    def fromPath(path: String, ctx: Context): Result[A]
+
+  /** Type class for extracting values from a request.
+    *
+    * The implementation can either return a value of type A, or an early
+    * response. For example, you can use this to validate input or return a 400
+    * response, or perform authentication and redirect if the user is not logged
+    * in.
+    *
+    * A `FromRequest` instance is invoked for every parameter of an `@route`
+    * annotated method, in the order of the parameters. The `Context` returned
+    * by `parseContext` is passed to each `FromRequest`, so it can be used to
+    * share data between `FromRequest`s without needing to re-parse the same
+    * data multiple times.
+    *
+    * Note that a `FromRequest` can extract a value from the request's metadata
+    * (e.g., headers, query parameters, path, cookies, uri, etc.) or from the
+    * request's body. Since the body is a stream, it only makes sense to have
+    * one `FromRequest` which extracts data from the body, however there is
+    * currently no way to enforce this statically at compile time.
+    */
+  trait FromRequest[+A]:
+
+    /** Extract a value of type `A` from the request.
+      *
+      * Note: generic FromRequests (such as those found in code keg code),
+      * should never return a `Respond` result, since that would not allow end
+      * users to customize the rendering of error responses. Instead, they
+      * should return an `Abort`. `Respond` is only intended to be used in user
+      * code.
+      */
+    def fromRequest(req: Request, ctx: Context): Result[A]
+
+  /** Type class for converting values to a response. */
+  trait ToResponse[-A]:
+    def toResponse(value: A, ctx: Context): keg.model.RawResponse
+
+  /** An annotation for marking endpoint methods.
+    *
+    * Each method annotated with this will be turned into a "simple" endpoint by
+    * the `route()` macro, using path and methods as selector. The macro will
+    * generate code to extract the parameters of the method using `FromRequest`
+    * instances, and to convert the return value of the method to a response
+    * using a `ToResponse` instance.
+    *
+    * Note that a concrete class extending this trait MUST declare a `path:
+    * String` argument as the first argument. This is necessary for the
+    * `route()` macro to work correctly.
+    */
+  class request(val path: String, val methods: Seq[String]) extends scala.annotation.StaticAnnotation
+  class get(path: String) extends request(path, Seq("GET"))
+  class post(path: String) extends request(path, Seq("POST"))
+  class put(path: String) extends request(path, Seq("PUT"))
+  class delete(path: String) extends request(path, Seq("DELETE"))
+  class patch(path: String) extends request(path, Seq("PATCH"))
+
+  class error() extends scala.annotation.StaticAnnotation
