@@ -4,6 +4,7 @@ import utest.*
 object MultiDictTest extends TestSuite:
 
   val tests = Tests:
+
     test("fromPairs keeps the order of values"):
       val md = MultiDict.fromPairs(Seq("a" -> 1, "b" -> 2, "a" -> 3, "a" -> 4))
       assert(md.getAll("a").toSeq == Seq(1, 3, 4))
@@ -90,3 +91,35 @@ object MultiDictTest extends TestSuite:
       assert(md.keys.toSeq == Seq.empty)
       assert(md.values.toSeq == Seq.empty)
       assert(md.items.toSeq == Seq.empty)
+
+    test("items is a strict Seq with structural equality"):
+      val md = MultiDict(Map("a" -> Seq(1, 2)))
+      assert(md.items == Seq("a" -> 1, "a" -> 2))
+      assert(md.items.toString == "List((a,1), (a,2))")
+
+    test("items does not change when a mutable underlying map does"):
+      val underlying = collection.mutable.Map[String, Iterable[Int]]("a" -> Seq(1))
+      val items = MultiDict(underlying).items
+      underlying("b") = Seq(2)
+      assert(items == Seq("a" -> 1))
+
+    test("filterValues removes keys left without values"):
+      val md = MultiDict(Map("a" -> Seq(1, 2), "b" -> Seq(3))).filterValues(_ > 2)
+      assert(!md.contains("a"))
+      assert(md.keys.toSet == Set("b"))
+      assert(MultiDict(Map("a" -> Seq(1))).filterValues(_ => false).isEmpty)
+
+    test("filter removes keys left without values"):
+      val md = MultiDict(Map("a" -> Seq(1), "b" -> Seq(2))).filter((k, _) => k == "b")
+      assert(md.keys.toSet == Set("b"))
+
+    test("keys with an empty sequence of values are absent"):
+      val md = MultiDict(Map("a" -> Seq.empty[Int], "b" -> Seq(1)))
+      assert(!md.contains("a"))
+      assert(md.keys.toSet == Set("b"))
+      assert(MultiDict(Map("a" -> Seq.empty[Int])).isEmpty)
+
+    test("mapKeys merges values of colliding keys, in order"):
+      val md = MultiDict.fromPairs(Seq("a" -> 1, "A" -> 2, "a" -> 3)).mapKeys(_.toLowerCase)
+      assert(md.getAll("a").toSet == Set(1, 2, 3))
+
