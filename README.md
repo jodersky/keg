@@ -347,7 +347,7 @@ Keg has built-in support for parsing many common types, including:
 ```scala
 @keg.post("/form")
 def form(data: keg.FormData) =
-  data.fields.toString
+  s"name: ${data.fields("name")}, age: ${data.fields("age")}\n"
 
 @keg.post("/json")
 def json(data: ujson.Obj) =
@@ -363,7 +363,7 @@ def jsonAny(data: ujson.Value) =
 
 ```
 $ curl "http://localhost:8080/form" -d "name=alice&age=42"
-Map(name -> alice, age -> 42)
+name: alice, age: 42
 ```
 
 
