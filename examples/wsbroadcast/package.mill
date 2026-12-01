@@ -1,0 +1,9 @@
+package build.examples.wsbroadcast
+
+import mill.scalalib.*
+
+object `package` extends build.DocumentedExample with ScalaModule:
+  def scalaVersion = build.scala3
+  def moduleDeps = Seq(build.keg.jvm)
+
+  object tests extends ScalaTests with build.KegTestModule

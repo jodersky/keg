@@ -10,14 +10,18 @@ object Reloader extends Interceptor:
 
   val instance = java.util.UUID.randomUUID().toString
 
-  private val clients = java.util.concurrent.ConcurrentHashMap.newKeySet[castor.Actor[keg.model.Ws.Event]]()
+  private val clients = java.util.concurrent.ConcurrentHashMap.newKeySet[keg.model.WsConnection]()
 
   def reload(): Unit =
     val message = keg.model.Ws.Text("""{"type": "reload"}""")
     val it = clients.iterator()
     while it.hasNext do
       val client = it.next()
-      client.send(message)
+      // Sends block while a client's send queue is full, so a stalled client
+      // delays the others. This is a dev tool with a handful of local
+      // clients, so that is acceptable.
+      try client.send(message)
+      catch case scala.util.control.NonFatal(e) => scribe.debug(s"Failed to notify reload client: $e")
 
   override val endpoints = Seq(
     keg.model.Endpoint(
@@ -35,10 +39,10 @@ object Reloader extends Interceptor:
               )
             )
             clients.add(channel)
-            keg.model.WsActor:
-              case keg.model.Ws.ChannelClosed() =>
-                clients.remove(channel)
-              case _ => ()
+            try
+              while !channel.receive().isInstanceOf[keg.model.Ws.Closed] do ()
+            finally
+              clients.remove(channel)
         )
         r
     ),

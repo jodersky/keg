@@ -14,7 +14,7 @@ export keg.model.Recovery
 export keg.model.RawResponse
 export keg.model.Static
 export keg.model.Ws
-export keg.model.WsActor
+export keg.model.WsConnection
 
 export keg.main.Server
 export keg.main.Secret

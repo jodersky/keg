@@ -70,7 +70,6 @@ trait KegNativeModule extends KegModule with ScalaNativeModule:
 object keg extends Module:
   val commonDeps = Seq(
     thirdparty.geny,
-    thirdparty.castor,
     thirdparty.upickle,
     thirdparty.scribe
   )
@@ -164,14 +163,16 @@ trait ExampleModule extends ScalaModule:
       thirdparty.requests
     )
 
-trait UsageExampleModule extends Module:
-
-  def serverExecutable: T[PathRef]
-
+/** An example whose `src/App.scala` can be included in the readme. */
+trait DocumentedExample extends Module:
   def exampleFile = Task.Input:
     ExampleFile.fromFile(
       moduleDir / "src" / "App.scala"
     )
+
+trait UsageExampleModule extends DocumentedExample:
+
+  def serverExecutable: T[PathRef]
 
   def test() = Task.Command:
     var serverProcess: os.SubProcess = null
@@ -343,7 +344,7 @@ object ExampleFile:
         readLine()
     ExampleFile(markdown.toString, usageTests.toSeq)
 
-def exampleProjects = Seq(
+def exampleProjects: Seq[DocumentedExample] = Seq(
   build.examples.basics.jvm,
   build.examples.simple.jvm,
   build.examples.routing.jvm,
@@ -351,6 +352,11 @@ def exampleProjects = Seq(
   build.examples.responsetypes.jvm,
   build.examples.errors.jvm,
   build.examples.websockets,
+  build.examples.wsbroadcast,
+  build.examples.wsticker,
+  build.examples.wsheartbeat,
+  build.examples.wsrpc,
+  build.examples.wsprogress,
   build.examples.sessionflash.jvm,
   build.examples.interceptors.jvm,
   build.examples.transports.jvm,

@@ -68,6 +68,26 @@ such as Django or Play! You can use it as a library if you like.
 
 [include:websockets]
 
+#### Broadcasting to many clients
+
+[include:wsbroadcast]
+
+#### Two threads on one connection
+
+[include:wsticker]
+
+#### Detecting dead connections
+
+[include:wsheartbeat]
+
+#### Request/response
+
+[include:wsrpc]
+
+#### Streaming progress
+
+[include:wsprogress]
+
 ### Cookies, session, and flash data
 
 [include:sessionflash]

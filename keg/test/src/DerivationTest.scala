@@ -87,9 +87,7 @@ object DerivationTest extends TestSuite:
         @keg.get("/ws/:user")
         def socket(user: String): keg.WsResponse =
           keg.WsResponse:
-            channel =>
-              keg.WsActor:
-                case _ => ()
+            channel => ()
 
         val routes = keg.routes()
 

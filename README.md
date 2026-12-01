@@ -794,7 +794,15 @@ custom not found: /doesnotexist
 ### Websockets
 
 
-Websocket support is more-or-less copied directly from cask.
+A websocket handler is a plain function from a `keg.WsConnection` to `Unit`.
+It runs on its own virtual thread, using blocking calls to `receive()` and
+`send()`. Blocking gives you backpressure in both directions: a slow peer
+slows down `send()`, and keg stops reading from the network while the handler
+is not calling `receive()`.
+
+The handler owns the connection: when it returns, the connection is closed
+(with code 1011 if it threw). `receive()` returns `Ws.Closed` as its last
+event, however the connection ended.
 
 
 ```scala
@@ -805,21 +813,379 @@ def hello(x: String): keg.RawResponse =
     // want to
     keg.Response("Unauthorized", status = 401)
   else
-    keg.WsResponse: channel =>
-      channel.send(keg.Ws.Text("hello world"))
+    // The handler runs on its own virtual thread once the connection is
+    // established. It owns the connection, which is closed when it returns.
+    keg.WsResponse: conn =>
+      conn.send(keg.Ws.Text("hello world"))
 
-      keg.WsActor:
-        case keg.Ws.Text(txt) =>
-          channel.send(keg.Ws.Text(s"echo: $txt"))
-        case keg.Ws.Close(code, reason) =>
-          println(s"Received close: $code - $reason")
-        case keg.Ws.ChannelClosed() =>
-          println("WebSocket channel closed")
+      var open = true
+      while open do
+        // receive() blocks until the next message arrives
+        conn.receive() match
+          case keg.Ws.Text(txt) =>
+            // send() blocks while the send queue is full
+            conn.send(keg.Ws.Text(s"echo: $txt"))
+          case keg.Ws.Binary(data) =>
+            conn.send(keg.Ws.Binary(data))
+          case keg.Ws.Closed(status) =>
+            // the last event, however the connection ended
+            println(s"Connection closed: ${status.code} ${status.reason}")
+            open = false
 ```
 
-One thing which is different about keg however, is that not `actorContext` is
-needed to create a `WsActor`. Keg does this by injecting a context with a
-context function into `keg.WsResponse(ctx ?=> channel => actor)`.
+`send()`, `close()`, `abort()` and `awaitClose()` may be called from any
+thread, for example to push server-side events to the client while the
+handler thread is waiting in `receive()`. `close()` never blocks: it sends
+the queued messages and a Close frame in the background, and if the peer
+does not complete the close handshake within a timeout, the connection is
+dropped. `abort()` drops it at once, and `awaitClose()` waits until the
+connection has ended and tells you how.
+
+Keg answers pings, and sends keepalive pings itself to detect and drop
+connections to peers that stop responding. The timeouts can be set per
+endpoint with `keg.WsResponse(handler, keg.Ws.Settings(...))`.
+
+The following examples show common patterns. Each one is a complete
+application with tests in the `examples` directory.
+
+
+
+
+#### Broadcasting to many clients
+
+
+A chat server: every message a client sends is broadcast to everyone in the
+same room.
+
+The interesting part is slow clients. `send()` blocks while the peer is not
+keeping up, so a broadcaster that called `send()` on every subscriber in turn
+would be held up by the slowest one. Instead, each subscriber gets a bounded
+outbox and its own writer thread. Broadcasting only puts the message into the
+outboxes, which never blocks.
+
+When an outbox is full, the subscriber is not keeping up and we have to pick
+a policy. Here, the message is dropped for that subscriber. Other options are
+to disconnect it with `ws.abort()`, or to block the broadcaster (which brings
+back the problem we set out to avoid).
+
+Each connection therefore has two threads: the handler thread reads from
+the socket, and the writer thread writes to it.
+
+Full source and tests: [examples/wsbroadcast](examples/wsbroadcast)
+
+
+
+```scala
+class Subscriber(ws: keg.WsConnection):
+  private val outbox = ArrayBlockingQueue[String](64)
+  val dropped = AtomicLong()
+
+  /** Called by broadcasters. Never blocks. */
+  def offer(message: String): Unit =
+    if !outbox.offer(message) then dropped.incrementAndGet()
+
+  /** Run by this subscriber's writer thread until it is interrupted or the
+    * connection fails. */
+  def writeLoop(): Unit =
+    try
+      while true do ws.send(keg.Ws.Text(outbox.take()))
+    catch
+      case _: InterruptedException => // the handler is done
+      case _: java.io.IOException  => // the connection is closing or failed
+
+class Room:
+  private val subscribers = ConcurrentHashMap.newKeySet[Subscriber]()
+
+  def join(s: Subscriber): Unit = subscribers.add(s)
+  def leave(s: Subscriber): Unit = subscribers.remove(s)
+  def broadcast(message: String): Unit = subscribers.forEach(_.offer(message))
+
+  /** Total number of messages dropped for slow subscribers. */
+  def dropped: Long =
+    var n = 0L
+    subscribers.forEach(s => n += s.dropped.get())
+    n
+
+// Rooms are created on demand and never removed, to keep the example short.
+val rooms = ConcurrentHashMap[String, Room]()
+def room(name: String): Room = rooms.computeIfAbsent(name, _ => Room())
+
+@keg.get("/chat/:roomName/:user")
+def chat(roomName: String, user: String): keg.WsResponse = keg.WsResponse: ws =>
+  val r = room(roomName)
+  val me = Subscriber(ws)
+  val writer = Thread.ofVirtual().start(() => me.writeLoop())
+  r.join(me)
+  r.broadcast(s"* $user joined")
+
+  // This thread is the reader.
+  try
+    var open = true
+    while open do
+      ws.receive() match
+        case keg.Ws.Text(text) => r.broadcast(s"$user: $text")
+        case keg.Ws.Binary(_)  => // not supported in this chat
+        case keg.Ws.Closed(_)  => open = false
+  finally
+    r.leave(me)
+    // Stop the writer before returning. Wherever it is blocked (waiting for
+    // its outbox, or in send() waiting for room), the interrupt wakes it up.
+    writer.interrupt()
+    writer.join()
+    r.broadcast(s"* $user left")
+
+// Server-side code can broadcast too, for example from a regular HTTP endpoint.
+@keg.post("/chat/:roomName")
+def announce(roomName: String, req: keg.Request): String =
+  room(roomName).broadcast(s"* announcement: ${req.text()}")
+  "ok\n"
+```
+
+
+
+
+#### Two threads on one connection
+
+
+A stock ticker, where two threads share one connection. The client sends commands such as `subscribe AAPL` and `unsubscribe AAPL`.
+Meanwhile, the server pushes prices for the current subscriptions every
+100ms, independently of what the client sends.
+
+- The handler thread reads commands with `receive()` and replies to them.
+- A second thread pushes prices with `send()`.
+
+Both threads call `send()`, which is safe. The set of subscriptions is
+shared between them, so it is a concurrent set.
+
+The part that is easy to get wrong is shutdown. When the client goes away,
+the reader sees `Closed` and must stop the pusher, otherwise the pusher
+thread would leak. The pusher may also notice first, when a `send()` fails;
+it then just exits, and the reader stops when `Closed` arrives.
+
+Full source and tests: [examples/wsticker](examples/wsticker)
+
+
+
+
+
+```scala
+@keg.get("/ticker")
+def ticker(): keg.WsResponse = keg.WsResponse: ws =>
+  val symbols = ConcurrentHashMap.newKeySet[String]()
+
+  val pusher = Thread.ofVirtual().start: () =>
+    Ticker.running.incrementAndGet()
+    try
+      var tick = 0L
+      while true do
+        symbols.forEach: symbol =>
+          ws.send(keg.Ws.Text(f"$symbol ${Ticker.price(symbol, tick)}%.2f"))
+        tick += 1
+        Thread.sleep(100)
+    catch
+      case _: InterruptedException => // stopped by the reader
+      case _: java.io.IOException  => // the connection is closing or failed
+    finally
+      Ticker.running.decrementAndGet()
+
+  try
+    var open = true
+    while open do
+      ws.receive() match
+        case keg.Ws.Text(s"subscribe $symbol") =>
+          symbols.add(symbol)
+          ws.send(keg.Ws.Text(s"ok subscribe $symbol"))
+        case keg.Ws.Text(s"unsubscribe $symbol") =>
+          symbols.remove(symbol)
+          ws.send(keg.Ws.Text(s"ok unsubscribe $symbol"))
+        case keg.Ws.Text(other) =>
+          ws.send(keg.Ws.Text(s"error unknown command: $other"))
+        case keg.Ws.Binary(_) =>
+          ws.send(keg.Ws.Text("error binary messages are not supported"))
+        case keg.Ws.Closed(_) =>
+          open = false
+  finally
+    pusher.interrupt()
+    pusher.join()
+```
+
+
+
+
+#### Detecting dead connections
+
+
+A client that disappears without closing its connection (a laptop going to
+sleep, a dropped mobile connection, a proxy silently forgetting the
+connection) would otherwise not be noticed for a long time: TCP only reports
+an error once it tries to send something and gives up, which can take many
+minutes. Until then, the handler would sit in `receive()`.
+
+Keg therefore sends a ping to every connection at a regular interval.
+Clients answer pings automatically (browsers do so without any JavaScript),
+so a live client always sends something back. If nothing at all has been
+received from a client for longer than a timeout, keg presumes it dead and
+drops the connection. The handler then sees `Closed` with code 1006
+(Abnormal), like for any other connection that ends without a close
+handshake.
+
+Both durations can be set per endpoint with `keg.Ws.Settings`. Shorter
+values detect dead clients sooner, at the cost of more traffic.
+
+Full source and tests: [examples/wsheartbeat](examples/wsheartbeat)
+
+
+
+```scala
+class Echo(settings: keg.Ws.Settings):
+
+  /** For tests: the number of open connections, and how the last one ended. */
+  val connections = AtomicInteger()
+  val lastStatus = AtomicReference[keg.Ws.CloseStatus]()
+
+  @keg.get("/echo")
+  def echo(): keg.WsResponse = keg.WsResponse(handle, settings)
+
+  private def handle(conn: keg.WsConnection): Unit =
+    connections.incrementAndGet()
+    try
+      var open = true
+      while open do
+        conn.receive() match
+          case keg.Ws.Text(text)   => conn.send(keg.Ws.Text(text))
+          case keg.Ws.Binary(data) => conn.send(keg.Ws.Binary(data))
+          case keg.Ws.Closed(status) =>
+            if status.code == keg.Ws.CloseStatus.Abnormal then
+              println("Connection lost (no close handshake)")
+            lastStatus.set(status)
+            open = false
+    finally connections.decrementAndGet()
+
+  val routes = keg.routes()
+
+val echo = Echo(keg.Ws.Settings(keepaliveInterval = 10.seconds, keepaliveTimeout = 30.seconds))
+```
+
+
+
+
+#### Request/response
+
+
+Request/response (RPC) over a websocket. The client sends requests such as
+
+```json
+{"id": 1, "method": "add", "params": [1, 2]}
+```
+
+and the server answers each one with a response carrying the same id:
+
+```json
+{"id": 1, "result": 3}
+```
+
+Every request runs on its own virtual thread, so a slow request does not
+hold up the ones behind it, and responses can arrive in a different order
+than the requests were sent. That is what the ids are for.
+
+The number of requests in flight per connection is limited by a semaphore.
+When the limit is reached, the reader blocks before calling `receive()`
+again, and keg stops reading from the network: a client that sends requests
+faster than they can be handled is slowed down instead of piling up threads.
+
+When the connection closes, requests that are still running are interrupted,
+and the handler waits for them to finish before returning.
+
+Full source and tests: [examples/wsrpc](examples/wsrpc)
+
+
+
+```scala
+def call(method: String, params: ujson.Value): ujson.Value = method match
+  case "add"   => ujson.Num(params.arr.map(_.num).sum)
+  case "upper" => ujson.Str(params.str.toUpperCase)
+  case "sleep" => // a slow request
+    Thread.sleep(params.num.toLong)
+    params
+  case other => throw IllegalArgumentException(s"unknown method: $other")
+
+def handle(request: String): String =
+  var id: ujson.Value = ujson.Null
+  val response =
+    try
+      val req = ujson.read(request)
+      id = req.obj.getOrElse("id", ujson.Null)
+      val params = req.obj.getOrElse("params", ujson.Null)
+      ujson.Obj("id" -> id, "result" -> call(req("method").str, params))
+    catch case NonFatal(e) => ujson.Obj("id" -> id, "error" -> e.getMessage)
+  ujson.write(response)
+
+@keg.get("/rpc")
+def rpc(): keg.WsResponse = keg.WsResponse: ws =>
+  val executor = Executors.newVirtualThreadPerTaskExecutor()
+  val slots = Semaphore(16)
+  try
+    var open = true
+    while open do
+      ws.receive() match
+        case keg.Ws.Text(request) =>
+          slots.acquire()
+          try
+            executor.execute: () =>
+              try ws.send(keg.Ws.Text(handle(request)))
+              catch
+                case _: InterruptedException => // the connection closed
+                case _: java.io.IOException  => // the connection is closing or failed
+              finally slots.release()
+          catch
+            case e: Throwable =>
+              slots.release() // the task was never scheduled
+              throw e
+        case keg.Ws.Binary(_) => ws.close(keg.Ws.CloseStatus.Unsupported, "text only")
+        case keg.Ws.Closed(_) => open = false
+  finally
+    executor.shutdownNow() // interrupts requests that are still running...
+    executor.close() // ...and waits for them to finish
+```
+
+
+
+
+#### Streaming progress
+
+
+Streaming the progress of a long-running job.
+
+The client opens a connection to start a job. The server sends a message
+after every step, then the result, and then simply returns from the handler,
+which closes the connection.
+
+The handler never calls `receive()`, since the client has nothing to say
+here. If the client disconnects early, the next `send()` fails with a
+`ConnectionClosedException`, which ends the handler; keg only logs it at debug
+level, since the connection is already gone.
+
+Parameters are validated before the connection is upgraded, so a bad request
+still gets a regular HTTP error response.
+
+Full source and tests: [examples/wsprogress](examples/wsprogress)
+
+
+```scala
+@keg.get("/jobs/:steps")
+def job(steps: Int): keg.RawResponse =
+  if steps < 1 || steps > 100 then
+    keg.Response("steps must be between 1 and 100\n", status = 400)
+  else
+    keg.WsResponse: ws =>
+      var total = 0L
+      for i <- 1 to steps do
+        Thread.sleep(50) // pretend to do some work
+        total += i
+        ws.send(keg.Ws.Text(s"progress $i/$steps"))
+      ws.send(keg.Ws.Text(s"done $total"))
+```
+
 
 
 
