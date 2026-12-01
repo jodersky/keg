@@ -5,8 +5,17 @@ import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 
 object bodyLimitApp extends keg.Api:
 
-  // Note: String and Array[Byte] parameters are not tested here, because with
-  // keg.Api they currently resolve to the JSON FromRequest, not the raw ones.
+  @bodyLimitApp.post("/string")
+  def string(body: String) = body.length.toString
+
+  @bodyLimitApp.post("/bytes")
+  def bytes(body: Array[Byte]) = body.length.toString
+
+  @bodyLimitApp.post("/point")
+  def point(p: ResolutionPoint) = (p.x + p.y).toString
+
+  @bodyLimitApp.post("/echo")
+  def echo(body: String) = body
 
   @bodyLimitApp.post("/stream")
   def stream(body: java.io.InputStream) = body.readAllBytes().length.toString
@@ -67,14 +76,14 @@ object BodyLimitTest extends TestSuite:
   val tests = Tests:
     test("bodies within the limit are read completely"):
       withServer: port =>
-        for path <- Seq("/stream", "/raw"); chunked <- Seq(false, true) do
+        for path <- Seq("/string", "/bytes", "/stream", "/raw"); chunked <- Seq(false, true) do
           assert(post(port, path, "x" * limit, chunked) == (200, limit.toString))
         val json = "\"" + "x" * (limit - 2) + "\""
         assert(post(port, "/json", json) == (200, (limit - 2).toString))
 
     test("bodies over the limit are rejected with 413, not truncated"):
       withServer: port =>
-        for path <- Seq("/stream", "/raw"); chunked <- Seq(false, true) do
+        for path <- Seq("/string", "/bytes", "/stream", "/raw"); chunked <- Seq(false, true) do
           val (status, _) = post(port, path, "x" * (limit + 1), chunked)
           assert(status == 413)
         val json = "\"" + "x" * limit + "\""
@@ -103,4 +112,11 @@ object BodyLimitTest extends TestSuite:
     test("other config objects keep their own limits"):
       withServer: port =>
         assert(post(port, "/default/stream", "x" * 1000) == (200, "1000"))
+
+    test("String and Array[Byte] parameters get the raw body, case classes JSON"):
+      withServer: port =>
+        assert(post(port, "/echo", "hello, not JSON") == (200, "hello, not JSON"))
+        assert(post(port, "/echo", "\"quoted\"") == (200, "\"quoted\""))
+        assert(post(port, "/bytes", "hello") == (200, "5"))
+        assert(post(port, "/point", """{"x": 1, "y": 2}""", contentType = "application/json") == (200, "3"))
 
