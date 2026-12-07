@@ -504,10 +504,6 @@ private[httpd] object ServerResponse:
   * second.
   */
 private[httpd] object HttpDate:
-  private val format = java.time.format.DateTimeFormatter
-    .ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'", java.util.Locale.US)
-    .withZone(java.time.ZoneOffset.UTC)
-
   private final class Cached(val second: Long, val value: String)
   @volatile private var cached = Cached(-1, "")
 
@@ -516,6 +512,40 @@ private[httpd] object HttpDate:
     val c = cached
     if c.second == second then c.value
     else
-      val value = format.format(java.time.Instant.ofEpochSecond(second))
+      val value = format(second)
       cached = Cached(second, value)
       value
+
+  private val Days = Array("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+  private val Months =
+    Array("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+  /** Format seconds since the epoch, e.g. "Sun, 06 Nov 1994 08:49:37 GMT".
+    * (Written out rather than with java.time, which Scala Native lacks.)
+    */
+  def format(epochSecond: Long): String =
+    val days = Math.floorDiv(epochSecond, 86400L)
+    val secs = Math.floorMod(epochSecond, 86400L).toInt
+    // civil date from days (H. Hinnant, "chrono-Compatible Low-Level Date Algorithms")
+    val z = days + 719468
+    val era = Math.floorDiv(z, 146097L)
+    val doe = z - era * 146097 // [0, 146096]
+    val yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365 // [0, 399]
+    val doy = doe - (365 * yoe + yoe / 4 - yoe / 100) // [0, 365]
+    val mp = (5 * doy + 2) / 153 // [0, 11], from March
+    val day = (doy - (153 * mp + 2) / 5 + 1).toInt
+    val month = (if mp < 10 then mp + 3 else mp - 9).toInt
+    val year = yoe + era * 400 + (if month <= 2 then 1 else 0)
+    val weekday = Math.floorMod(days + 4, 7L).toInt // 1970-01-01 was a Thursday
+
+    val sb = new java.lang.StringBuilder(29)
+    def two(n: Int) = sb.append((n / 10 + '0').toChar).append((n % 10 + '0').toChar)
+    sb.append(Days(weekday)).append(", ")
+    two(day)
+    sb.append(' ').append(Months(month - 1)).append(' ').append(year).append(' ')
+    two(secs / 3600)
+    sb.append(':')
+    two(secs / 60 % 60)
+    sb.append(':')
+    two(secs % 60)
+    sb.append(" GMT").toString

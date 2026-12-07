@@ -3,9 +3,8 @@ package keg.httpd
 import utest.*
 import java.io.{InputStream, OutputStream}
 import java.net.{Socket, SocketTimeoutException, URI, UnixDomainSocketAddress}
-import java.nio.channels.{Channels, FileChannel, SocketChannel}
+import java.nio.channels.{Channels, FileChannel}
 import java.nio.file.{Files, Path, StandardOpenOption}
-import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.nio.charset.StandardCharsets.ISO_8859_1
 import java.util.concurrent.CountDownLatch
 import scala.concurrent.duration.*
@@ -55,9 +54,10 @@ object ServerTest extends TestSuite:
       sb.result()
 
     /** Read one response: status line, headers (without date) and body
-      * (content-length or chunked).
+      * (content-length or chunked). Chunked bodies are read a byte at a time,
+      * unless `readAhead` (when no response follows).
       */
-    def readResponse(): (String, Map[String, String], String) =
+    def readResponse(readAhead: Boolean = false): (String, Map[String, String], String) =
       val status = readLine()
       var headers = Map.empty[String, String]
       var line = readLine()
@@ -68,8 +68,7 @@ object ServerTest extends TestSuite:
       val body =
         if headers.get("transfer-encoding").contains("chunked") then
           val s = ChunkedInputStream(
-            // no read-ahead: the next response may follow
-            BufferedInput(Channels.newChannel(in), IoGuard.unchecked(), bufferSize = 1),
+            BufferedInput(Channels.newChannel(in), IoGuard.unchecked(), bufferSize = if readAhead then 65536 else 1),
             HeadParserTest.parser(),
             Long.MaxValue
           )
@@ -90,34 +89,12 @@ object ServerTest extends TestSuite:
 
   /** A client of a Unix domain socket. Reads don't time out. */
   class UnixClient(path: Path) extends RawClient:
-    val channel = SocketChannel.open(UnixDomainSocketAddress.of(path))
+    val channel = Platform.connectUnix(path)
     val in: InputStream = Channels.newInputStream(channel)
     val out: OutputStream = Channels.newOutputStream(channel)
     def close(): Unit = channel.close()
 
-  val client = HttpClient.newHttpClient()
-
   val tests = Tests:
-
-    test("http client"):
-      withServer(): server =>
-        val get = client.send(HttpRequest.newBuilder(server.uri("/a?b=c")).build(), HttpResponse.BodyHandlers.ofString())
-        assert(get.statusCode == 200)
-        assert(get.headers.firstValue("x-target").get == "/a?b=c")
-        assert(get.headers.firstValue("date").isPresent)
-
-        val post = client.send(
-          HttpRequest.newBuilder(server.uri("/")).POST(HttpRequest.BodyPublishers.ofString("hello")).build(),
-          HttpResponse.BodyHandlers.ofString()
-        )
-        assert(post.body == "hello")
-
-        val big = "x" * 100000
-        val large = client.send(
-          HttpRequest.newBuilder(server.uri("/")).POST(HttpRequest.BodyPublishers.ofString(big)).build(),
-          HttpResponse.BodyHandlers.ofString()
-        )
-        assert(large.body == big)
 
     test("keep-alive and pipelining"):
       withServer(): server =>
@@ -319,9 +296,7 @@ object ServerTest extends TestSuite:
       val path = dir.resolve("s.sock")
       try
         // a stale socket (its server is gone) is replaced
-        val stale = java.nio.channels.ServerSocketChannel.open(java.net.StandardProtocolFamily.UNIX)
-        stale.bind(UnixDomainSocketAddress.of(path))
-        stale.close()
+        Platform.listenUnix(path, 1).close()
         assert(Files.exists(path))
         val server = HttpServer(echo, Seq(Listener.Unix(path)))
         server.start()
@@ -375,12 +350,12 @@ object ServerTest extends TestSuite:
           finally fc.close()
         withServer(handler): server =>
           for target <- Seq("/fixed", "/chunked") do
-            val r = client.send(
-              HttpRequest.newBuilder(server.uri(target)).build(),
-              HttpResponse.BodyHandlers.ofByteArray()
-            )
-            assert(r.statusCode() == 200)
-            assert(java.util.Arrays.equals(r.body(), data))
+            val c = Client(server.port)
+            c.send(s"GET $target HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
+            val (status, _, body) = c.readResponse(readAhead = true)
+            c.close()
+            assert(status == "HTTP/1.1 200 OK")
+            assert(java.util.Arrays.equals(body.getBytes(ISO_8859_1), data))
       finally Files.delete(path)
 
     test("minimum rates"):

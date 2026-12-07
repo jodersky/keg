@@ -1,15 +1,7 @@
 package keg.httpd
 
 import java.io.IOException
-import java.net.{
-  BindException,
-  InetSocketAddress,
-  SocketAddress,
-  StandardProtocolFamily,
-  StandardSocketOptions,
-  UnixDomainSocketAddress
-}
-import java.nio.channels.{ServerSocketChannel, SocketChannel}
+import java.net.{BindException, SocketAddress}
 import java.nio.file.{Files, LinkOption, Path}
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.{ConcurrentHashMap, CountDownLatch, Semaphore, TimeUnit}
@@ -105,7 +97,7 @@ class HttpServer(
 ):
   @volatile private var stopping = false
   private var started = false
-  private var serverChannels = Seq.empty[ServerSocketChannel]
+  private var acceptors = Seq.empty[Acceptor]
   private var socketFiles = Seq.empty[Path] // Unix sockets to delete on stop
   private var acceptThreads = Seq.empty[Thread]
   private val connections = ConcurrentHashMap.newKeySet[Connection]()
@@ -125,38 +117,24 @@ class HttpServer(
     if started then throw new IllegalStateException("server already started")
     started = true
     try
-      for l <- listeners do serverChannels :+= bind(l)
+      for l <- listeners do acceptors :+= bind(l)
     catch
       case e: IOException =>
         closeListeners()
         watchdog.stop()
         terminated.countDown()
         throw e
-    live.set(serverChannels.size)
-    acceptThreads = serverChannels.map: ch =>
-      Thread.ofVirtual().name(s"httpd-accept-${ch.getLocalAddress}").start(() => acceptLoop(ch))
+    live.set(acceptors.size)
+    acceptThreads = acceptors.map: a =>
+      Platform.startThread(s"httpd-accept-${a.localAddress}")(acceptLoop(a))
 
-  private def bind(l: Listener): ServerSocketChannel = l match
-    case Listener.Tcp(host, port, backlog) =>
-      val ch = ServerSocketChannel.open()
-      try
-        ch.setOption(StandardSocketOptions.SO_REUSEADDR, java.lang.Boolean.TRUE)
-        ch.bind(InetSocketAddress(host, port), backlog)
-      catch
-        case e: IOException =>
-          ch.close()
-          throw e
-      ch
+  private def bind(l: Listener): Acceptor = l match
+    case Listener.Tcp(host, port, backlog) => Platform.listenTcp(host, port, backlog)
     case Listener.Unix(path, backlog) =>
       removeStaleSocket(path)
-      val ch = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
-      try ch.bind(UnixDomainSocketAddress.of(path), backlog)
-      catch
-        case e: IOException =>
-          ch.close()
-          throw e
+      val a = Platform.listenUnix(path, backlog)
       socketFiles :+= path
-      ch
+      a
 
   /** Delete the file at `path` if it is a socket that nobody listens on. */
   private def removeStaleSocket(path: Path): Unit =
@@ -166,14 +144,14 @@ class HttpServer(
         throw new BindException(s"$path exists and is not a socket")
       val inUse =
         try
-          SocketChannel.open(UnixDomainSocketAddress.of(path)).close()
+          Platform.connectUnix(path).close()
           true
         catch case _: IOException => false
       if inUse then throw new BindException(s"$path is in use")
       Files.deleteIfExists(path)
 
   private def closeListeners(): Unit =
-    serverChannels.foreach(ch => try ch.close() catch case _: IOException => ())
+    acceptors.foreach(a => try a.close() catch case _: IOException => ())
     socketFiles.foreach(p => try Files.deleteIfExists(p) catch case _: IOException => ())
     socketFiles = Seq.empty
 
@@ -181,14 +159,14 @@ class HttpServer(
     * `InetSocketAddress` for TCP (useful when listening on port 0), a
     * `UnixDomainSocketAddress` for Unix domain sockets.
     */
-  def boundAddresses: Seq[SocketAddress] = serverChannels.map(_.getLocalAddress)
+  def boundAddresses: Seq[SocketAddress] = acceptors.map(_.localAddress)
 
-  private def acceptLoop(ch: ServerSocketChannel): Unit =
+  private def acceptLoop(acceptor: Acceptor): Unit =
     try
       while !stopping do
         permits.acquire()
         val socket =
-          try ch.accept()
+          try acceptor.accept()
           catch
             case e: IOException =>
               permits.release()
@@ -200,7 +178,7 @@ class HttpServer(
           val c = Connection(socket, handler, config, watchdog, () => stopping)
           connections.add(c)
           live.incrementAndGet()
-          Thread.ofVirtual().start: () =>
+          Platform.startThread("httpd-connection"):
             try c.run()
             finally
               connections.remove(c)

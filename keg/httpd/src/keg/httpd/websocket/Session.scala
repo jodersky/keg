@@ -1,6 +1,6 @@
 package keg.httpd.websocket
 
-import keg.httpd.Tunnel
+import keg.httpd.{Platform, Tunnel}
 import java.io.{ByteArrayOutputStream, EOFException, IOException, InputStream}
 import java.nio.ByteBuffer
 import java.nio.charset.{CharacterCodingException, CodingErrorAction}
@@ -55,8 +55,8 @@ private[websocket] final class Session(
 
   def start(): Unit =
     tunnel.readTimeout(Duration.Inf) // liveness is checked by the keeper
-    reader = Thread.ofVirtual().name("websocket-reader").start(() => readLoop())
-    keeper = Thread.ofVirtual().name("websocket-keeper").start(() => keepLoop())
+    reader = Platform.startThread("websocket-reader")(readLoop())
+    keeper = Platform.startThread("websocket-keeper")(keepLoop())
 
   // --- application API -----------------------------------------------------
 
@@ -114,7 +114,7 @@ private[websocket] final class Session(
     finished = true
     permits.release(Int.MaxValue / 2)
     val r = reader.nn
-    r.join(java.time.Duration.ofNanos(options.closeTimeout.toNanos))
+    r.join(math.max(1L, options.closeTimeout.toMillis))
     if r.isAlive then abort("close timeout")
     keeper.nn.interrupt()
 

@@ -145,10 +145,10 @@ object keg extends Module:
   /** A HTTP server built on plain sockets and virtual threads. */
   object httpd extends Module:
     object jvm extends KegModule:
-      object test extends ScalaTests with KegTestModule
-    // native disabled for now, but planned to be enabled later
-    // object native extends KegNativeModule:
-    //   object test extends ScalaNativeTests with KegTestModule
+      object test extends ScalaTests with KegTestModule:
+        def sources = Task.Sources(moduleDir / "src", moduleDir / "src-jvm")
+    object native extends KegNativeModule:
+      object test extends ScalaNativeTests with KegTestModule
 
 object sandbox extends ScalaModule:
   def scalaVersion = scala3

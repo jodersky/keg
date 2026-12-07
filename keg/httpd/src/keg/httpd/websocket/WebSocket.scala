@@ -2,7 +2,6 @@ package keg.httpd.websocket
 
 import keg.httpd.{Request, Response}
 import java.nio.charset.StandardCharsets.{ISO_8859_1, US_ASCII}
-import java.security.MessageDigest
 import java.util.Base64
 import scala.concurrent.duration.*
 import scala.util.control.NonFatal
@@ -92,10 +91,8 @@ object WebSocket:
 
   /** The `sec-websocket-accept` value for a key (RFC 6455 §4.2.2). */
   def acceptKey(key: String): String =
-    val sha1 = MessageDigest.getInstance("SHA-1")
-    sha1.update(key.getBytes(US_ASCII))
-    sha1.update("258EAFA5-E914-47DA-95CA-C5AB0DC85B11".getBytes(US_ASCII))
-    Base64.getEncoder.encodeToString(sha1.digest())
+    val input = (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes(US_ASCII)
+    Base64.getEncoder.encodeToString(Sha1(input))
 
   /** A key is the base64 encoding of 16 bytes. */
   private def validKey(key: String): Boolean =

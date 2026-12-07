@@ -79,7 +79,10 @@ private[httpd] final class ConnectionOutput(
     var pos = position
     val end = position + count
     while pos < end do
-      val n = guard.guard(end - pos)(file.transferTo(pos, end - pos, socket))
+      val n = guard.guard(end - pos):
+        socket match
+          case c: Conn => c.transferFrom(file, pos, end - pos)
+          case other => file.transferTo(pos, end - pos, other)
       guard.transferred(n)
       if n == 0 && pos >= file.size() then
         throw new EOFException(s"file ended after ${pos - position} of $count bytes")

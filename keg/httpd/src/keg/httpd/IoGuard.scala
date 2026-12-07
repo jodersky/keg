@@ -121,7 +121,7 @@ private[httpd] final class Watchdog(interval: FiniteDuration = 100.millis):
   private val guards = ConcurrentHashMap.newKeySet[IoGuard]()
   @volatile private var running = true
 
-  private val thread = Thread.ofVirtual().name("httpd-watchdog").start: () =>
+  private val thread = Platform.startThread("httpd-watchdog"):
     while running do
       try Thread.sleep(interval.toMillis)
       catch case _: InterruptedException => ()

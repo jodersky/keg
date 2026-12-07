@@ -2,8 +2,7 @@ package keg.httpd
 
 import java.io.{EOFException, IOException}
 import java.lang.System.Logger.Level
-import java.net.{SocketAddress, SocketTimeoutException, StandardSocketOptions}
-import java.nio.channels.SocketChannel
+import java.net.{SocketAddress, SocketTimeoutException}
 import scala.util.control.NonFatal
 
 /** One client connection, served on its own (virtual) thread.
@@ -18,7 +17,7 @@ import scala.util.control.NonFatal
   *   - tunnels: per read and write, see [[Tunnel]]
   */
 private[httpd] final class Connection(
-  channel: SocketChannel,
+  channel: Conn,
   handler: (Request, Response) => Unit,
   config: ServerConfig,
   watchdog: Watchdog,
@@ -90,9 +89,7 @@ private[httpd] final class Connection(
       close()
 
   private def serve(): Unit =
-    if channel.supportedOptions.contains(StandardSocketOptions.TCP_NODELAY) then
-      channel.setOption(StandardSocketOptions.TCP_NODELAY, java.lang.Boolean.TRUE)
-    val remote = channel.getRemoteAddress
+    val remote = channel.remoteAddress
     val in = BufferedInput(channel, readGuard)
     val out = ConnectionOutput(channel, writeGuard)
     val parser = HeadParser(config.maxRequestLineSize, config.maxHeaderSize, config.maxHeaderCount)

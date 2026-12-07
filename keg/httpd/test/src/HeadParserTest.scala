@@ -2,7 +2,7 @@ package keg.httpd
 
 import utest.*
 import java.io.{ByteArrayInputStream, EOFException, InputStream}
-import java.nio.channels.{Channels, Pipe}
+import java.nio.channels.Channels
 import java.nio.charset.StandardCharsets.ISO_8859_1
 import scala.concurrent.duration.*
 
@@ -264,20 +264,21 @@ object HeadParserTest extends TestSuite:
 
     // A blocked read is aborted by the watchdog once the guard expires.
     def blockedRead(setup: BufferedInput => Unit): (Throwable, Long) =
-      val pipe = Pipe.open()
-      val guard = IoGuard("read", () => pipe.source.close())
+      val (source, sink) = TestSockets.pair()
+      val guard = IoGuard("read", () => source.close())
       val watchdog = Watchdog(5.millis)
       watchdog.register(guard)
       try
-        pipe.sink.write(java.nio.ByteBuffer.wrap("GET".getBytes)) // partial request
-        val in = BufferedInput(pipe.source, guard)
+        sink.write(java.nio.ByteBuffer.wrap("GET".getBytes)) // partial request
+        val in = BufferedInput(source, guard)
         setup(in)
         val t0 = System.nanoTime()
         val e = assertThrows[java.net.SocketTimeoutException](parser().parseRequest(in))
         (e, (System.nanoTime() - t0) / 1_000_000)
       finally
         watchdog.stop()
-        pipe.sink.close()
+        sink.close()
+        source.close()
 
     test("idle timeout aborts a blocked read"):
       val (e, millis) = blockedRead(_.setIdleTimeout(50))
@@ -289,22 +290,23 @@ object HeadParserTest extends TestSuite:
       assert(millis >= 40 && millis < 2000)
 
     test("idle timeout is per read"):
-      val pipe = Pipe.open()
-      val guard = IoGuard("read", () => pipe.source.close())
+      val (source, sink) = TestSockets.pair()
+      val guard = IoGuard("read", () => source.close())
       val watchdog = Watchdog(5.millis)
       watchdog.register(guard)
       try
-        val in = BufferedInput(pipe.source, guard, bufferSize = 1)
+        val in = BufferedInput(source, guard, bufferSize = 1)
         in.setIdleTimeout(100)
         val writer = Thread.ofVirtual().start: () =>
           for b <- get().getBytes(ISO_8859_1) do
             Thread.sleep(5) // the whole request takes longer than 100ms
-            pipe.sink.write(java.nio.ByteBuffer.wrap(Array(b)))
+            sink.write(java.nio.ByteBuffer.wrap(Array(b)))
         assert(parser().parseRequest(in).method == "GET")
         writer.join()
       finally
         watchdog.stop()
-        pipe.sink.close()
+        sink.close()
+        source.close()
 
     test("Headers.of validates"):
       assertThrows[IllegalArgumentException](Headers.of("a b" -> "c"))
