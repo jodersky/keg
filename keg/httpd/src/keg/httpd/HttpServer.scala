@@ -1,21 +1,38 @@
 package keg.httpd
 
 import java.io.IOException
-import java.net.{InetSocketAddress, ServerSocket}
+import java.net.{
+  BindException,
+  InetSocketAddress,
+  SocketAddress,
+  StandardProtocolFamily,
+  StandardSocketOptions,
+  UnixDomainSocketAddress
+}
+import java.nio.channels.{ServerSocketChannel, SocketChannel}
+import java.nio.file.{Files, LinkOption, Path}
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.{ConcurrentHashMap, CountDownLatch, Semaphore, TimeUnit}
 import java.util.concurrent.atomic.AtomicInteger
 import scala.concurrent.duration.*
 
 /** An address to listen on.
   *
-  * @param backlog maximum length of the queue of pending connections. 0 uses
-  *   the OS default.
+  * `backlog` is the maximum length of the queue of pending connections. 0 uses
+  * the OS default.
   */
-case class Listener(
-  host: String,
-  port: Int,
-  backlog: Int = 0
-)
+enum Listener:
+  /** A TCP socket. Port 0 picks a free port, see [[HttpServer.boundAddresses]]. */
+  case Tcp(host: String, port: Int, backlog: Int = 0)
+
+  /** A Unix domain socket, at `path` in the file system.
+    *
+    * If a file already exists at `path`, it is replaced if it is a stale
+    * socket (nothing accepts connections on it). Binding fails if it is a
+    * live socket or any other kind of file. The file is deleted when the
+    * server stops.
+    */
+  case Unix(path: Path, backlog: Int = 0)
 
 /** Limits and defaults that protect the server from misbehaving clients.
   *
@@ -84,7 +101,8 @@ class HttpServer(
 ):
   @volatile private var stopping = false
   private var started = false
-  private var serverSockets = Seq.empty[ServerSocket]
+  private var serverChannels = Seq.empty[ServerSocketChannel]
+  private var socketFiles = Seq.empty[Path] // Unix sockets to delete on stop
   private var acceptThreads = Seq.empty[Thread]
   private val connections = ConcurrentHashMap.newKeySet[Connection]()
   private val permits = Semaphore(config.maxConnections)
@@ -103,33 +121,70 @@ class HttpServer(
     if started then throw new IllegalStateException("server already started")
     started = true
     try
-      serverSockets = listeners.map: l =>
-        val ss = new ServerSocket()
-        ss.setReuseAddress(true)
-        ss.bind(InetSocketAddress(l.host, l.port), l.backlog)
-        ss
+      for l <- listeners do serverChannels :+= bind(l)
     catch
       case e: IOException =>
-        serverSockets.foreach(_.close())
+        closeListeners()
         watchdog.stop()
         terminated.countDown()
         throw e
-    live.set(serverSockets.size)
-    acceptThreads = serverSockets.map: ss =>
-      Thread.ofVirtual().name(s"httpd-accept-${ss.getLocalPort}").start(() => acceptLoop(ss))
+    live.set(serverChannels.size)
+    acceptThreads = serverChannels.map: ch =>
+      Thread.ofVirtual().name(s"httpd-accept-${ch.getLocalAddress}").start(() => acceptLoop(ch))
 
-  /** The addresses the server listens on, in the order of `listeners`. Useful
-    * when listening on port 0.
+  private def bind(l: Listener): ServerSocketChannel = l match
+    case Listener.Tcp(host, port, backlog) =>
+      val ch = ServerSocketChannel.open()
+      try
+        ch.setOption(StandardSocketOptions.SO_REUSEADDR, java.lang.Boolean.TRUE)
+        ch.bind(InetSocketAddress(host, port), backlog)
+      catch
+        case e: IOException =>
+          ch.close()
+          throw e
+      ch
+    case Listener.Unix(path, backlog) =>
+      removeStaleSocket(path)
+      val ch = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
+      try ch.bind(UnixDomainSocketAddress.of(path), backlog)
+      catch
+        case e: IOException =>
+          ch.close()
+          throw e
+      socketFiles :+= path
+      ch
+
+  /** Delete the file at `path` if it is a socket that nobody listens on. */
+  private def removeStaleSocket(path: Path): Unit =
+    if Files.exists(path, LinkOption.NOFOLLOW_LINKS) then
+      val attrs = Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+      if !attrs.isOther then // regular file, directory or symlink
+        throw new BindException(s"$path exists and is not a socket")
+      val inUse =
+        try
+          SocketChannel.open(UnixDomainSocketAddress.of(path)).close()
+          true
+        catch case _: IOException => false
+      if inUse then throw new BindException(s"$path is in use")
+      Files.deleteIfExists(path)
+
+  private def closeListeners(): Unit =
+    serverChannels.foreach(ch => try ch.close() catch case _: IOException => ())
+    socketFiles.foreach(p => try Files.deleteIfExists(p) catch case _: IOException => ())
+    socketFiles = Seq.empty
+
+  /** The addresses the server listens on, in the order of `listeners`: an
+    * `InetSocketAddress` for TCP (useful when listening on port 0), a
+    * `UnixDomainSocketAddress` for Unix domain sockets.
     */
-  def boundAddresses: Seq[InetSocketAddress] =
-    serverSockets.map(_.getLocalSocketAddress.asInstanceOf[InetSocketAddress])
+  def boundAddresses: Seq[SocketAddress] = serverChannels.map(_.getLocalAddress)
 
-  private def acceptLoop(ss: ServerSocket): Unit =
+  private def acceptLoop(ch: ServerSocketChannel): Unit =
     try
       while !stopping do
         permits.acquire()
         val socket =
-          try ss.accept()
+          try ch.accept()
           catch
             case e: IOException =>
               permits.release()
@@ -166,7 +221,7 @@ class HttpServer(
     */
   def stop(): Unit = synchronized:
     stopping = true
-    serverSockets.foreach(ss => try ss.close() catch case _: IOException => ())
+    closeListeners()
     acceptThreads.foreach(_.interrupt()) // if waiting for a permit
     connections.forEach(_.closeIfIdle())
     started = true

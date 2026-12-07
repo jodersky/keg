@@ -20,7 +20,11 @@ trait Request:
 
   def headers(): Headers
 
-  def remoteAddress(): java.net.InetSocketAddress
+  /** The client's address: a `java.net.InetSocketAddress` for TCP listeners,
+    * a `java.net.UnixDomainSocketAddress` (usually without a path) for Unix
+    * domain socket listeners.
+    */
+  def remoteAddress(): java.net.SocketAddress
 
   /** The TLS session, if the connection is secure. Gives access to client
     * certificates.
@@ -65,6 +69,38 @@ trait Request:
     * @throws IllegalStateException if the body has not been read to the end
     */
   def trailers(): Headers
+
+/** A response body. See [[Response.body]].
+  *
+  * Besides the usual `write` methods, it can copy data from a source without
+  * going through an intermediate array.
+  */
+trait BodyOutputStream extends java.io.OutputStream:
+
+  /** Write everything `in` provides, until its end. `in` is read directly
+    * into the response's buffer, saving the copy that `in.transferTo(this)`
+    * would make. `in` is not closed.
+    *
+    * For responses without a body (HEAD, 204, 304), nothing is read.
+    *
+    * @return the number of bytes written
+    * @throws java.io.IOException if a declared content length is exceeded,
+    *   or as `write` does
+    */
+  def transferFrom(in: java.io.InputStream): Long
+
+  /** Write `count` bytes of `file`, starting at `position`.
+    *
+    * Unless they fit in the response's buffer, the bytes are sent by the
+    * operating system without passing through the JVM (sendfile).
+    *
+    * For responses without a body (HEAD, 204, 304), nothing is read.
+    *
+    * @throws java.io.EOFException if the file ends before `count` bytes
+    * @throws java.io.IOException if a declared content length is exceeded,
+    *   or as `write` does
+    */
+  def transferFrom(file: java.nio.channels.FileChannel, position: Long, count: Long): Unit
 
 /** The request body exceeds the allowed size. */
 class PayloadTooLargeException(val limit: Long)
@@ -151,18 +187,20 @@ trait Response:
     * The response is complete only once this stream is closed (see class
     * doc).
     *
+    * If no content length was declared, the body is chunked (or delimited by
+    * closing the connection, for HTTP/1.0 clients).
+    *
     * The stream is buffered: nothing is sent until the buffer fills up, the
-    * stream is flushed, or it is closed. If no content length was declared, a
-    * body that is closed while still fully buffered (and without trailers) is
-    * sent with a content length; otherwise it is chunked. Call `flush()` to
-    * send buffered data right away, e.g. for server-sent events.
+    * stream is flushed, or it is closed. Each send is one chunk, whatever the
+    * size of the writes. Call `flush()` to send buffered data right away, e.g.
+    * for server-sent events.
     *
     * For HEAD requests and 204/304 responses, the headers are sent as set
     * (including the content length) and any bytes written are discarded.
     *
     * @throws IllegalStateException if not open
     */
-  def body(): java.io.OutputStream
+  def body(): BodyOutputStream
 
   /** Add a trailer, sent when the body stream is closed.
     *

@@ -1,6 +1,6 @@
 package keg.httpd
 
-import java.net.InetSocketAddress
+import java.net.SocketAddress
 import javax.net.ssl.SSLSession
 import scala.concurrent.duration.*
 
@@ -16,7 +16,7 @@ private[httpd] final class ServerRequest(
   fieldParser: HeadParser,
   defaultMaxBodySize: Long,
   defaultBodyTimeout: Duration,
-  remote: InetSocketAddress,
+  remote: SocketAddress,
   tls: Option[SSLSession],
   sendContinue: () => Unit
 ) extends Request:
@@ -28,7 +28,7 @@ private[httpd] final class ServerRequest(
   def target(): String = head.target
   def version(): String = head.version
   def headers(): Headers = head.headers
-  def remoteAddress(): InetSocketAddress = remote
+  def remoteAddress(): SocketAddress = remote
   def tlsSession(): Option[SSLSession] = tls
 
   def body(maxSize: Long | Null, timeout: Duration | Null): java.io.InputStream =

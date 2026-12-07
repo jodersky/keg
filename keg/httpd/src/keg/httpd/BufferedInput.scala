@@ -1,46 +1,46 @@
 package keg.httpd
 
-import java.io.InputStream
-import java.net.SocketTimeoutException
+import java.nio.ByteBuffer
+import java.nio.channels.ReadableByteChannel
 
-/** A buffered reader over a connection's input stream.
+/** A buffered reader over a connection's input channel.
   *
   * One instance lives for the whole connection and is shared by the head
   * parser and the body streams, so that bytes read ahead (e.g. of a pipelined
   * request) are never lost.
   *
-  * Every read from the underlying stream is bounded either by an idle timeout
-  * (each read may block at most that long) or by a deadline (all reads
-  * together must finish before it). Timeouts are applied through
-  * `setReadTimeout`, which is typically `Socket.setSoTimeout`. Exceeding them
-  * throws a [[java.net.SocketTimeoutException]].
+  * Every read from the channel is bounded either by an idle timeout (each read
+  * may block at most that long) or by a deadline (all reads together must
+  * finish before it). Both are enforced by `guard`. Exceeding them throws a
+  * [[java.net.SocketTimeoutException]].
   *
   * Not thread-safe.
   */
 private[httpd] final class BufferedInput(
-  in: InputStream,
-  setReadTimeout: Int => Unit,
+  in: ReadableByteChannel,
+  guard: IoGuard = IoGuard.unchecked("read"),
   bufferSize: Int = 8192
 ):
   private val buf = new Array[Byte](bufferSize)
+  private val bb = ByteBuffer.wrap(buf)
   private var pos = 0
   private var lim = 0
 
   private var hasDeadline = false
-  private var deadline = 0L // System.nanoTime based
-  private var idleMillis = 0
+  private var idleNanos = 0L // 0: no timeout
 
   /** Bound all subsequent reads by a deadline, in System.nanoTime units. */
   def setDeadline(nanos: Long): Unit =
     hasDeadline = true
-    deadline = nanos
+    guard.setDeadline(nanos)
 
   /** Bound each subsequent read by a timeout, in milliseconds. 0 means no
     * timeout.
     */
   def setIdleTimeout(millis: Int): Unit =
     hasDeadline = false
-    idleMillis = millis
+    idleNanos = millis * 1_000_000L
+    guard.clearDeadline()
 
   /** Number of bytes buffered, which can be read without blocking. */
   def buffered: Int = lim - pos
@@ -76,16 +76,8 @@ private[httpd] final class BufferedInput(
     lim = 0
     var n = 0
     while n == 0 do
-      applyTimeout()
-      n = in.read(buf, 0, buf.length)
+      if !hasDeadline && idleNanos > 0 then guard.setDeadline(System.nanoTime() + idleNanos)
+      bb.clear()
+      n = guard.guard(in.read(bb))
     if n > 0 then lim = n
     n
-
-  private def applyTimeout(): Unit =
-    if hasDeadline then
-      val remaining = deadline - System.nanoTime()
-      if remaining <= 0 then throw new SocketTimeoutException("deadline exceeded")
-      // round up, so that we never pass 0 (which means no timeout)
-      val millis = (remaining + 999_999) / 1_000_000
-      setReadTimeout(math.min(millis, Int.MaxValue).toInt)
-    else setReadTimeout(idleMillis)

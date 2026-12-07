@@ -2,7 +2,9 @@ package keg.httpd
 
 import utest.*
 import java.io.{InputStream, OutputStream}
-import java.net.{Socket, SocketTimeoutException, URI}
+import java.net.{Socket, SocketTimeoutException, URI, UnixDomainSocketAddress}
+import java.nio.channels.{Channels, FileChannel, SocketChannel}
+import java.nio.file.{Files, Path, StandardOpenOption}
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.nio.charset.StandardCharsets.ISO_8859_1
 import java.util.concurrent.CountDownLatch
@@ -23,7 +25,7 @@ object ServerTest extends TestSuite:
     handler: (Request, Response) => Unit = echo,
     config: ServerConfig = ServerConfig()
   )(f: HttpServer => A): A =
-    val server = HttpServer(handler, Seq(Listener("127.0.0.1", 0)), config)
+    val server = HttpServer(handler, Seq(Listener.Tcp("127.0.0.1", 0)), config)
     server.start()
     try f(server)
     finally
@@ -31,15 +33,14 @@ object ServerTest extends TestSuite:
       assert(server.awaitTermination(5.seconds))
 
   extension (server: HttpServer)
-    def port: Int = server.boundAddresses.head.getPort
+    def port: Int = server.boundAddresses.head.asInstanceOf[java.net.InetSocketAddress].getPort
     def uri(path: String) = URI.create(s"http://127.0.0.1:${server.port}$path")
 
-  /** A raw client socket. */
-  class Client(port: Int):
-    val socket = Socket("127.0.0.1", port)
-    socket.setSoTimeout(5000)
-    val in: InputStream = socket.getInputStream
-    val out: OutputStream = socket.getOutputStream
+  /** A raw client connection. */
+  trait RawClient:
+    def in: InputStream
+    def out: OutputStream
+    def close(): Unit
 
     def send(s: String): Unit =
       out.write(s.getBytes(ISO_8859_1))
@@ -66,7 +67,12 @@ object ServerTest extends TestSuite:
         line = readLine()
       val body =
         if headers.get("transfer-encoding").contains("chunked") then
-          val s = ChunkedInputStream(BufferedInput(in, _ => ()), HeadParserTest.parser(), Long.MaxValue)
+          val s = ChunkedInputStream(
+            // no read-ahead: the next response may follow
+            BufferedInput(Channels.newChannel(in), IoGuard.unchecked(), bufferSize = 1),
+            HeadParserTest.parser(),
+            Long.MaxValue
+          )
           new String(s.readAllBytes(), ISO_8859_1)
         else
           val n = headers.getOrElse("content-length", "0").toInt
@@ -75,7 +81,19 @@ object ServerTest extends TestSuite:
 
     def closed: Boolean = in.read() == -1
 
+  class Client(port: Int) extends RawClient:
+    val socket = Socket("127.0.0.1", port)
+    socket.setSoTimeout(5000)
+    val in: InputStream = socket.getInputStream
+    val out: OutputStream = socket.getOutputStream
     def close(): Unit = socket.close()
+
+  /** A client of a Unix domain socket. Reads don't time out. */
+  class UnixClient(path: Path) extends RawClient:
+    val channel = SocketChannel.open(UnixDomainSocketAddress.of(path))
+    val in: InputStream = Channels.newInputStream(channel)
+    val out: OutputStream = Channels.newOutputStream(channel)
+    def close(): Unit = channel.close()
 
   val client = HttpClient.newHttpClient()
 
@@ -111,7 +129,7 @@ object ServerTest extends TestSuite:
           "POST /2 HTTP/1.1\r\nhost: x\r\ncontent-length: 3\r\n\r\nabc" +
             "POST /3 HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\n2\r\nde\r\n0\r\n\r\n"
         )
-        assert(c.readResponse() == ("HTTP/1.1 200 OK", Map("x-method" -> "POST", "x-target" -> "/2", "content-length" -> "3"), "abc"))
+        assert(c.readResponse() == ("HTTP/1.1 200 OK", Map("x-method" -> "POST", "x-target" -> "/2", "transfer-encoding" -> "chunked"), "abc"))
         assert(c.readResponse()._3 == "de")
         c.send("GET /4 HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
         val (_, headers, _) = c.readResponse()
@@ -233,7 +251,7 @@ object ServerTest extends TestSuite:
         entered.countDown()
         release.await()
         res.body().close()
-      val server = HttpServer(handler, Seq(Listener("127.0.0.1", 0)))
+      val server = HttpServer(handler, Seq(Listener.Tcp("127.0.0.1", 0)))
       server.start()
       val idle = Client(server.port)
       val busy = Client(server.port)
@@ -252,7 +270,7 @@ object ServerTest extends TestSuite:
 
     test("kill"):
       val entered = CountDownLatch(1)
-      val server = HttpServer((_, _) => { entered.countDown(); Thread.sleep(60_000) }, Seq(Listener("127.0.0.1", 0)))
+      val server = HttpServer((_, _) => { entered.countDown(); Thread.sleep(60_000) }, Seq(Listener.Tcp("127.0.0.1", 0)))
       server.start()
       val c = Client(server.port)
       c.send("GET / HTTP/1.1\r\nhost: x\r\n\r\n")
@@ -260,3 +278,107 @@ object ServerTest extends TestSuite:
       server.kill()
       assert(server.awaitTermination(5.seconds))
       assert(c.closed)
+
+    test("unix domain socket"):
+      val dir = Files.createTempDirectory("httpd-test")
+      val path = dir.resolve("s.sock")
+      try
+        val handler: (Request, Response) => Unit = (req, res) =>
+          res.header("x-remote", req.remoteAddress().getClass.getSimpleName)
+          echo(req, res)
+        val server = HttpServer(handler, Seq(Listener.Unix(path)))
+        server.start()
+        try
+          assert(server.boundAddresses == Seq(UnixDomainSocketAddress.of(path)))
+          val c = UnixClient(path)
+          c.send("POST /a HTTP/1.1\r\nhost: x\r\ncontent-length: 3\r\n\r\nabc")
+          val (status, headers, body) = c.readResponse()
+          assert(status == "HTTP/1.1 200 OK")
+          assert(headers("x-remote") == "UnixDomainSocketAddress")
+          assert(body == "abc")
+          // keep-alive
+          c.send("GET /b HTTP/1.1\r\nhost: x\r\n\r\n")
+          assert(c.readResponse()._2("x-target") == "/b")
+          c.close()
+
+          // a second server can't take over a live socket
+          val other = HttpServer(handler, Seq(Listener.Unix(path)))
+          val e = assertThrows[java.net.BindException](other.start())
+          assert(e.getMessage.contains("in use"))
+          assert(other.awaitTermination(1.second))
+        finally
+          server.kill()
+          assert(server.awaitTermination(5.seconds))
+        assert(!Files.exists(path)) // deleted on stop
+      finally
+        Files.deleteIfExists(path)
+        Files.delete(dir)
+
+    test("unix domain socket, existing files"):
+      val dir = Files.createTempDirectory("httpd-test")
+      val path = dir.resolve("s.sock")
+      try
+        // a stale socket (its server is gone) is replaced
+        val stale = java.nio.channels.ServerSocketChannel.open(java.net.StandardProtocolFamily.UNIX)
+        stale.bind(UnixDomainSocketAddress.of(path))
+        stale.close()
+        assert(Files.exists(path))
+        val server = HttpServer(echo, Seq(Listener.Unix(path)))
+        server.start()
+        server.kill()
+        assert(server.awaitTermination(5.seconds))
+
+        // anything else is left alone
+        Files.writeString(path, "precious")
+        val s2 = HttpServer(echo, Seq(Listener.Unix(path)))
+        assertThrows[java.net.BindException](s2.start())
+        assert(Files.readString(path) == "precious")
+      finally
+        Files.deleteIfExists(path)
+        Files.delete(dir)
+
+    test("listeners on several addresses"):
+      val dir = Files.createTempDirectory("httpd-test")
+      val path = dir.resolve("s.sock")
+      try
+        val server = HttpServer(echo, Seq(Listener.Tcp("127.0.0.1", 0), Listener.Unix(path)))
+        server.start()
+        try
+          val c1 = Client(server.port)
+          c1.send("GET /tcp HTTP/1.1\r\nhost: x\r\n\r\n")
+          assert(c1.readResponse()._2("x-target") == "/tcp")
+          val c2 = UnixClient(path)
+          c2.send("GET /unix HTTP/1.1\r\nhost: x\r\n\r\n")
+          assert(c2.readResponse()._2("x-target") == "/unix")
+        finally
+          server.kill()
+          assert(server.awaitTermination(5.seconds))
+      finally
+        Files.deleteIfExists(path)
+        Files.delete(dir)
+
+    test("large file"):
+      // larger than socket buffers, so that sendfile takes several rounds
+      val size = 8 * 1024 * 1024
+      val path = Files.createTempFile("httpd-test", ".bin")
+      try
+        val data = new Array[Byte](size)
+        java.util.Random(42).nextBytes(data)
+        Files.write(path, data)
+        val handler: (Request, Response) => Unit = (req, res) =>
+          val fc = FileChannel.open(path, StandardOpenOption.READ)
+          try
+            if req.target() == "/fixed" then res.contentLength(size)
+            val out = res.body()
+            out.transferFrom(fc, 0, size)
+            out.close()
+          finally fc.close()
+        withServer(handler): server =>
+          for target <- Seq("/fixed", "/chunked") do
+            val r = client.send(
+              HttpRequest.newBuilder(server.uri(target)).build(),
+              HttpResponse.BodyHandlers.ofByteArray()
+            )
+            assert(r.statusCode() == 200)
+            assert(java.util.Arrays.equals(r.body(), data))
+      finally Files.delete(path)

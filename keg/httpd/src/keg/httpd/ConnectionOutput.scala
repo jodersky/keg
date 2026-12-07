@@ -1,38 +1,35 @@
 package keg.httpd
 
-import java.io.OutputStream
+import java.io.EOFException
+import java.nio.ByteBuffer
+import java.nio.channels.{FileChannel, GatheringByteChannel}
 
 /** A connection's output buffer.
   *
-  * Besides plain buffered writes, it supports writing response bodies in
-  * place: a body's data is written into the buffer behind a reserved gap (a
-  * "segment"), and once the data is complete, its prefix (the response head
-  * and/or a chunk header) is filled into the gap, right before the data. Head,
-  * framing and data then leave in a single socket write, without the data
-  * being copied again. See `ServerResponse.BodyStream`.
+  * Besides plain buffered writes, it lets a response body send the buffered
+  * bytes together with other pieces (a chunk header, a large array, a chunk
+  * trailer) in a single gathering write (`writev`), so that framing never
+  * requires moving or copying data. See `ServerResponse.BodyStream`.
   *
   * Not thread-safe.
   *
-  * @param socket the connection's (guarded) socket output
+  * @param socket the connection's channel
+  * @param guard enforces write deadlines
   * @param size the size of the buffer
-  * @param headReserve the gap left in front of a response's first segment,
-  *   for its head. A head that doesn't fit is written separately.
   */
 private[httpd] final class ConnectionOutput(
-  socket: OutputStream,
-  size: Int = ConnectionOutput.DefaultSize,
-  val headReserve: Int = ConnectionOutput.DefaultHeadReserve
+  socket: GatheringByteChannel,
+  guard: IoGuard = IoGuard.unchecked("write"),
+  val size: Int = ConnectionOutput.DefaultSize
 ):
-  /** The gap left in front of later segments, for a chunk header: the chunk
-    * size in hex, and CRLF.
-    */
-  val chunkReserve: Int = Integer.toHexString(size).length + 2
-
-  require(size > headReserve + chunkReserve + 2, "buffer too small for its reserves")
-
   private val buf = new Array[Byte](size)
-  private var start = 0 // first pending byte
   private var end = 0 // end of pending bytes
+  private var _sends = 0L
+
+  /** Number of writes to the socket so far, except [[writeDirect]]. Tells
+    * whether anything buffered at some point has been sent since.
+    */
+  def sends: Long = _sends
 
   // --- plain buffered writes -----------------------------------------------
 
@@ -43,72 +40,101 @@ private[httpd] final class ConnectionOutput(
     */
   def write(b: Array[Byte], off: Int, len: Int): Unit =
     if len > size - end then
-      send()
       if len > size then
-        socket.write(b, off, len)
+        gather(Array(slice(0, end), ByteBuffer.wrap(b, off, len)))
+        end = 0
         return
+      send()
     System.arraycopy(b, off, buf, end, len)
     end += len
 
   /** Write pending bytes to the socket. */
   def send(): Unit =
-    if end > start then socket.write(buf, start, end - start)
-    start = 0
+    if end > 0 then
+      _sends += 1
+      val bb = slice(0, end)
+      while bb.hasRemaining do guard.guard(socket.write(bb))
     end = 0
 
-  def flush(): Unit =
-    send()
-    socket.flush()
+  def flush(): Unit = send()
 
-  /** Write bytes to the socket right away, ahead of pending ones, and flush.
+  /** Write bytes to the socket right away, ahead of pending ones.
     *
     * Only for bytes that must precede data that is still being buffered, e.g.
-    * `100 Continue` while a response body is being written.
+    * `100 Continue` while a response is being written.
     */
   def writeDirect(b: Array[Byte]): Unit =
-    socket.write(b)
-    socket.flush()
+    val bb = ByteBuffer.wrap(b)
+    while bb.hasRemaining do guard.guard(socket.write(bb))
+
+  /** Send pending bytes, then `count` bytes of `file` from `position`,
+    * without copying them through the buffer where possible (the channel's
+    * `transferTo`, i.e. sendfile for sockets).
+    *
+    * @throws EOFException if the file ends before `count` bytes
+    */
+  def transferFile(file: FileChannel, position: Long, count: Long): Unit =
+    send()
+    _sends += 1
+    var pos = position
+    val end = position + count
+    while pos < end do
+      val n = guard.guard(file.transferTo(pos, end - pos, socket))
+      if n == 0 && pos >= file.size() then
+        throw new EOFException(s"file ended after ${pos - position} of $count bytes")
+      pos += n
+
+  /** Write all of `bufs` in as few system calls as possible (usually one).
+    * The caller resets what it took from the buffer, see [[discard]].
+    */
+  def gather(bufs: Array[ByteBuffer]): Unit =
+    _sends += 1
+    var i = 0
+    while i < bufs.length do
+      if !bufs(i).hasRemaining then i += 1
+      else if i == bufs.length - 1 then
+        // a plain write is cheaper than writev with one buffer
+        guard.guard(socket.write(bufs(i)))
+      else guard.guard(socket.write(bufs, i, bufs.length - i))
 
   /** Drop pending bytes. */
-  def discard(): Unit =
-    start = 0
-    end = 0
+  def discard(): Unit = end = 0
 
-  // --- in-place segments ---------------------------------------------------
+  // --- direct access, for response bodies ----------------------------------
 
-  /** Start a segment: send pending bytes, and leave a gap of `reserve` bytes.
-    *
-    * @return the position where the segment's data starts
-    */
-  def beginSegment(reserve: Int): Int =
-    send()
-    start = reserve
-    end = reserve
-    reserve
+  /** Room left in the buffer. */
+  def space: Int = size - end
 
-  /** Room left for data, keeping `suffix` bytes free at the end. */
-  def space(suffix: Int): Int = size - suffix - end
-
-  /** Position after the last byte of data. */
+  /** Number of pending bytes. */
   def position: Int = end
 
-  /** Append data to the segment. The caller checks that it fits, see
-    * [[space]].
-    */
+  /** A view of pending bytes, for [[gather]]. */
+  def slice(from: Int, until: Int): ByteBuffer = ByteBuffer.wrap(buf, from, until - from)
+
+  /** Append data. The caller checks that it fits, see [[space]]. */
   def append(b: Array[Byte], off: Int, len: Int): Unit =
     System.arraycopy(b, off, buf, end, len)
     end += len
 
-  /** Put `prefix` in front of the segment's data, which starts at
-    * `dataStart`. If it doesn't fit in the gap, it is written to the socket
-    * directly (nothing else is pending in front of a segment).
+  /** Read up to `max` bytes from `in` into the buffer. The caller checks
+    * that they fit, see [[space]].
+    *
+    * @return the number of bytes read, or -1 at the end of `in`
     */
-  def prefix(dataStart: Int, prefix: Array[Byte]): Unit =
-    if prefix.length <= dataStart then
-      System.arraycopy(prefix, 0, buf, dataStart - prefix.length, prefix.length)
-      start = dataStart - prefix.length
-    else socket.write(prefix)
+  def appendFrom(in: java.io.InputStream, max: Int): Int =
+    val n = in.read(buf, end, max)
+    if n > 0 then end += n
+    n
+
+  /** Read up to `max` bytes of `file` at `position` into the buffer. The
+    * caller checks that they fit, see [[space]].
+    *
+    * @return the number of bytes read, or -1 at the end of `file`
+    */
+  def appendFrom(file: FileChannel, position: Long, max: Int): Int =
+    val n = file.read(ByteBuffer.wrap(buf, end, max), position)
+    if n > 0 then end += n
+    n
 
 private[httpd] object ConnectionOutput:
   final val DefaultSize = 16 * 1024
-  final val DefaultHeadReserve = 2048

@@ -2,7 +2,8 @@ package keg.httpd
 
 import java.io.{EOFException, IOException}
 import java.lang.System.Logger.Level
-import java.net.{InetSocketAddress, Socket, SocketTimeoutException}
+import java.net.{SocketAddress, SocketTimeoutException, StandardSocketOptions}
+import java.nio.channels.SocketChannel
 import scala.util.control.NonFatal
 
 /** One client connection, served on its own (virtual) thread.
@@ -16,7 +17,7 @@ import scala.util.control.NonFatal
   *   - discarding an unread body: `drainTimeout`
   */
 private[httpd] final class Connection(
-  socket: Socket,
+  channel: SocketChannel,
   handler: (Request, Response) => Unit,
   config: ServerConfig,
   watchdog: Watchdog,
@@ -27,7 +28,10 @@ private[httpd] final class Connection(
   @volatile private var idle = false
   @volatile private var thread: Thread | Null = null
 
-  private val guard = WriteGuard(() => close())
+  // A read timeout only shuts down input, so that 408 can still be sent. A
+  // write timeout closes the connection.
+  private val readGuard = IoGuard("read", () => shutdownInput())
+  private val writeGuard = IoGuard("write", () => close())
   private val headerTimeoutNanos = config.headerTimeout.toNanos
   private val idleTimeoutMillis = math.min(config.idleTimeout.toMillis, Int.MaxValue).toInt
 
@@ -46,38 +50,45 @@ private[httpd] final class Connection(
     val t = thread
     if t != null then t.interrupt()
 
+  private def shutdownInput(): Unit =
+    try channel.shutdownInput()
+    catch case _: IOException => close()
+
   private def close(): Unit =
-    try socket.close()
+    try channel.close()
     catch case _: IOException => ()
 
   def run(): Unit =
     thread = Thread.currentThread()
-    watchdog.register(guard)
+    watchdog.register(readGuard)
+    watchdog.register(writeGuard)
     try serve()
     catch
       case e: IOException => log.log(Level.DEBUG, "connection error", e)
       case _: InterruptedException => () // killed
     finally
-      watchdog.unregister(guard)
+      watchdog.unregister(readGuard)
+      watchdog.unregister(writeGuard)
       close()
 
   private def serve(): Unit =
-    socket.setTcpNoDelay(true)
-    val remote = socket.getRemoteSocketAddress.asInstanceOf[InetSocketAddress]
-    val in = BufferedInput(socket.getInputStream, socket.setSoTimeout)
-    val out = ConnectionOutput(GuardedOutputStream(socket.getOutputStream, guard))
+    if channel.supportedOptions.contains(StandardSocketOptions.TCP_NODELAY) then
+      channel.setOption(StandardSocketOptions.TCP_NODELAY, java.lang.Boolean.TRUE)
+    val remote = channel.getRemoteAddress
+    val in = BufferedInput(channel, readGuard)
+    val out = ConnectionOutput(channel, writeGuard)
     val parser = HeadParser(config.maxRequestLineSize, config.maxHeaderSize, config.maxHeaderCount)
 
     /** Respond to a request that couldn't be parsed. Best effort. */
     def reject(status: Int): Unit =
       try
-        ServerResponse(out, guard, false, true, false, config.writeTimeout).sendError(status)
+        ServerResponse(out, writeGuard, false, true, false, config.writeTimeout).sendError(status)
       catch case _: IOException => ()
 
     var keepAlive = true
     while keepAlive do
       // wait for the next request
-      guard.clearDeadline()
+      writeGuard.clearDeadline()
       in.setIdleTimeout(idleTimeoutMillis)
       idle = true
       if stopping() then return
@@ -113,11 +124,11 @@ private[httpd] final class Connection(
     in: BufferedInput,
     out: ConnectionOutput,
     parser: HeadParser,
-    remote: InetSocketAddress
+    remote: SocketAddress
   ): Boolean =
     val res = ServerResponse(
       out,
-      guard,
+      writeGuard,
       isHead = head.method == "HEAD",
       http11 = head.version == "HTTP/1.1",
       requestKeepAlive = head.keepAlive,
@@ -141,11 +152,11 @@ private[httpd] final class Connection(
         val status = e match
           case _: PayloadTooLargeException => 413
           case _: MalformedRequestException => 400
-          case _: SocketTimeoutException => 408 // (write timeouts have closed the socket)
+          case _: SocketTimeoutException => 408 // (write timeouts have closed the channel)
           case _ =>
             log.log(Level.ERROR, s"error handling ${head.method} ${head.target}", e)
             500
-        if !res.headWritten then
+        if !res.headSent then
           try res.sendError(status)
           catch case _: IOException => ()
         return false

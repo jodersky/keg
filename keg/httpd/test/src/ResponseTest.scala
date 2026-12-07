@@ -1,25 +1,55 @@
 package keg.httpd
 
 import utest.*
-import java.io.{ByteArrayOutputStream, IOException, OutputStream}
+import java.io.{ByteArrayInputStream, ByteArrayOutputStream, EOFException, IOException}
 import java.net.SocketTimeoutException
+import java.nio.ByteBuffer
+import java.nio.channels.{FileChannel, GatheringByteChannel}
+import java.nio.file.{Files, StandardOpenOption}
 import java.nio.charset.StandardCharsets.ISO_8859_1
 import java.util.concurrent.CountDownLatch
 import scala.concurrent.duration.*
 
 object ResponseTest extends TestSuite:
 
+  /** A channel that collects what is written, and the size of each write
+    * (a gathering write counts as one).
+    */
+  class Sink extends GatheringByteChannel:
+    val bytes = new ByteArrayOutputStream()
+    val writes = collection.mutable.ArrayBuffer.empty[Int]
+    private var open = true
+    private def take(src: ByteBuffer): Int =
+      val n = src.remaining
+      val a = new Array[Byte](n)
+      src.get(a)
+      bytes.write(a)
+      n
+    def write(src: ByteBuffer): Int =
+      val n = take(src)
+      writes += n
+      n
+    def write(srcs: Array[ByteBuffer], offset: Int, length: Int): Long =
+      var n = 0L
+      for i <- offset until offset + length do n += take(srcs(i))
+      writes += n.toInt
+      n
+    def write(srcs: Array[ByteBuffer]): Long = write(srcs, 0, srcs.length)
+    def isOpen = open
+    def close() = open = false
+
   class Fixture(
     isHead: Boolean = false,
     http11: Boolean = true,
     keepAlive: Boolean = true,
-    bufferSize: Int = 16, // room for body data before the first chunk is sent
-    headReserve: Int = 256
+    // the head (~85 bytes with the date) and body data until the first send
+    bufferSize: Int = 128
   ):
-    val bytes = new ByteArrayOutputStream()
-    val guard = WriteGuard(() => ())
+    val sink = Sink()
+    val bytes = sink.bytes
+    val guard = IoGuard.unchecked("write")
     val res = ServerResponse(
-      ConnectionOutput(bytes, bufferSize + headReserve + 2, headReserve),
+      ConnectionOutput(sink, guard, bufferSize),
       guard, isHead, http11, keepAlive, 10.seconds
     )
     /** Output, without the date header (tested separately). */
@@ -42,11 +72,12 @@ object ResponseTest extends TestSuite:
   val tests = Tests:
 
     test("framing"):
-      test("small body gets a content length"):
+      test("small body is chunked, in one write"):
         val f = Fixture()
         f.res.header("Content-Type", "text/plain")
         f.send("hello")
-        assert(f.output == "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 5\r\n\r\nhello")
+        assert(f.output == "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ntransfer-encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
+        assert(f.sink.writes.size == 1)
         assert(f.res.finish())
 
       test("empty body"):
@@ -56,7 +87,11 @@ object ResponseTest extends TestSuite:
         assert(f.output == "HTTP/1.1 204 No Content\r\n\r\n")
         val g = Fixture()
         g.res.body().close()
-        assert(g.output == "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")
+        assert(g.output == "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n0\r\n\r\n")
+        val h = Fixture()
+        h.res.contentLength(0)
+        h.res.body().close()
+        assert(h.output == "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")
 
       test("large body is chunked"):
         val f = Fixture()
@@ -90,11 +125,17 @@ object ResponseTest extends TestSuite:
         assert(f.res.finish())
 
       test("HTTP/1.0"):
-        test("small body keeps the connection"):
+        test("declared length keeps the connection"):
           val f = Fixture(http11 = false)
+          f.res.contentLength(5)
           f.send("hello")
           assert(f.head == "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: keep-alive\r\n\r\n")
           assert(f.res.finish())
+        test("small body is close-delimited"):
+          val f = Fixture(http11 = false)
+          f.send("hello")
+          assert(f.output == "HTTP/1.1 200 OK\r\n\r\nhello")
+          assert(!f.res.finish())
         test("large body is close-delimited"):
           val f = Fixture(http11 = false)
           f.send("x" * 100)
@@ -102,6 +143,7 @@ object ResponseTest extends TestSuite:
           assert(!f.res.finish())
         test("client without keep-alive"):
           val f = Fixture(http11 = false, keepAlive = false)
+          f.res.contentLength(5)
           f.send("hello")
           assert(f.head == "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\n")
           assert(!f.res.finish())
@@ -126,7 +168,7 @@ object ResponseTest extends TestSuite:
         val f = Fixture()
         f.res.contentLength(100)
         val out = f.res.body()
-        out.write(("x" * 50).getBytes(ISO_8859_1))
+        out.write(("x" * 80).getBytes(ISO_8859_1)) // more than fits in the buffer
         assertThrows[IOException](out.close())
         assert(!f.res.finish())
         assert(f.output.startsWith("HTTP/1.1 200 OK\r\ncontent-length: 100\r\n"))
@@ -166,11 +208,13 @@ object ResponseTest extends TestSuite:
       test("requested by the application"):
         val f = Fixture()
         f.res.closeConnection()
+        f.res.contentLength(2)
         f.send("hi")
         assert(f.head == "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n")
         assert(!f.res.finish())
       test("requested by the client"):
         val f = Fixture(keepAlive = false)
+        f.res.contentLength(2)
         f.send("hi")
         assert(f.head == "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n")
         assert(!f.res.finish())
@@ -210,7 +254,7 @@ object ResponseTest extends TestSuite:
       f.res.header("X", "a")
       f.res.header("x", "b")
       f.res.body().close()
-      assert(f.head == "HTTP/1.1 200 OK\r\nx: a\r\nx: b\r\ncontent-length: 0\r\n\r\n")
+      assert(f.head == "HTTP/1.1 200 OK\r\nx: a\r\nx: b\r\ntransfer-encoding: chunked\r\n\r\n")
 
     test("lifecycle"):
       test("frozen after body()"):
@@ -288,18 +332,18 @@ object ResponseTest extends TestSuite:
         i.res.body()
         assertThrows[IllegalArgumentException](i.res.trailer("t", "a\r\nb"))
 
-    test("head larger than its reserve"):
+    test("head larger than the buffer"):
       // The head is written separately, but the response is the same. (Chunk
       // boundaries may differ, as the buffer sizes do.)
-      def run(headReserve: Int)(f: Fixture => Unit): (String, Any) =
-        val fixture = Fixture(headReserve = headReserve)
+      def run(bufferSize: Int)(f: Fixture => Unit): (String, Any) =
+        val fixture = Fixture(bufferSize = bufferSize)
         f(fixture)
         assert(fixture.res.finish())
         val body =
           if fixture.head.contains("transfer-encoding: chunked") then fixture.chunkedBody
           else fixture.rawBody
         (fixture.head, body)
-      def same(f: Fixture => Unit) = assert(run(8)(f) == run(256)(f))
+      def same(f: Fixture => Unit) = assert(run(32)(f) == run(1024)(f))
       same(_.send("hello"))
       same(_.send("x" * 100))
       same: f =>
@@ -315,15 +359,10 @@ object ResponseTest extends TestSuite:
 
     test("socket writes"):
       // Counts the writes that reach the socket, below the connection's buffer.
-      class Socket extends OutputStream:
-        val writes = collection.mutable.ArrayBuffer.empty[Int]
-        def write(b: Int): Unit = writes += 1
-        override def write(b: Array[Byte], off: Int, len: Int): Unit = writes += len
-
       def writes(f: ServerResponse => Unit): Seq[Int] =
-        val socket = Socket()
+        val socket = Sink()
         val res = ServerResponse(
-          ConnectionOutput(socket), WriteGuard(() => ()), false, true, true, 10.seconds
+          ConnectionOutput(socket), IoGuard.unchecked(), false, true, true, 10.seconds
         )
         f(res)
         assert(res.finish())
@@ -364,31 +403,149 @@ object ResponseTest extends TestSuite:
           out.close()
         noSmallWrites(ws)
 
+    test("transferFrom stream"):
+      val data = (0 until 1000).map(i => ('a' + i % 26).toChar).mkString
+      def stream = ByteArrayInputStream(data.getBytes(ISO_8859_1))
+
+      test("chunked"):
+        val f = Fixture()
+        val out = f.res.body()
+        assert(out.transferFrom(stream) == 1000)
+        out.close()
+        assert(f.head.contains("transfer-encoding: chunked"))
+        assert(f.chunkedBody == (data, Headers.empty))
+      test("fully buffered, in one write"):
+        val f = Fixture(bufferSize = 2000)
+        val out = f.res.body()
+        assert(out.transferFrom(stream) == 1000)
+        out.close()
+        assert(f.chunkedBody == (data, Headers.empty))
+        assert(f.sink.writes.size == 1)
+      test("mixed with writes"):
+        val f = Fixture()
+        val out = f.res.body()
+        out.write("<".getBytes(ISO_8859_1))
+        out.transferFrom(stream)
+        out.write(">".getBytes(ISO_8859_1))
+        out.close()
+        assert(f.chunkedBody._1 == "<" + data + ">")
+      test("declared length"):
+        val f = Fixture()
+        f.res.contentLength(1000)
+        val out = f.res.body()
+        assert(out.transferFrom(stream) == 1000)
+        out.close()
+        assert(f.head.contains("content-length: 1000"))
+        assert(f.rawBody == data)
+        assert(f.res.finish())
+      test("exceeds declared length"):
+        val f = Fixture()
+        f.res.contentLength(999)
+        val out = f.res.body()
+        assertThrows[IOException](out.transferFrom(stream))
+        assert(!f.res.finish())
+      test("HEAD reads nothing"):
+        val f = Fixture(isHead = true)
+        val in = stream
+        val out = f.res.body()
+        assert(out.transferFrom(in) == 0)
+        out.close()
+        assert(in.available() == 1000)
+        assert(f.rawBody == "")
+
+    test("transferFrom file"):
+      val data = (0 until 1000).map(i => ('a' + i % 26).toChar).mkString
+      def withFile[A](f: FileChannel => A): A =
+        val path = Files.createTempFile("httpd-test", ".txt")
+        try
+          Files.write(path, data.getBytes(ISO_8859_1))
+          val fc = FileChannel.open(path, StandardOpenOption.READ)
+          try f(fc) finally fc.close()
+        finally Files.delete(path)
+
+      test("declared length"):
+        val f = Fixture()
+        f.res.contentLength(1010)
+        val out = f.res.body()
+        out.write("<<<<<".getBytes(ISO_8859_1))
+        withFile(out.transferFrom(_, 0, 1000))
+        out.write(">>>>>".getBytes(ISO_8859_1))
+        out.close()
+        assert(f.head.contains("content-length: 1010"))
+        assert(f.rawBody == "<<<<<" + data + ">>>>>")
+        assert(f.res.finish())
+      test("range"):
+        val f = Fixture()
+        f.res.contentLength(20)
+        val out = f.res.body()
+        withFile(out.transferFrom(_, 10, 20))
+        out.close()
+        assert(f.rawBody == data.substring(10, 30))
+      test("HTTP/1.0, delimited by close"):
+        val f = Fixture(http11 = false)
+        val out = f.res.body()
+        withFile(out.transferFrom(_, 0, 1000))
+        out.close()
+        assert(f.rawBody == data)
+      test("chunked"):
+        val f = Fixture()
+        val out = f.res.body()
+        out.write("<".getBytes(ISO_8859_1))
+        withFile(out.transferFrom(_, 0, 1000))
+        out.close()
+        assert(f.head.contains("transfer-encoding: chunked"))
+        assert(f.chunkedBody == ("<" + data, Headers.empty))
+      test("exceeds declared length"):
+        val f = Fixture()
+        f.res.contentLength(999)
+        val out = f.res.body()
+        assertThrows[IOException](withFile(out.transferFrom(_, 0, 1000)))
+      test("short file"):
+        for chunked <- Seq(true, false) do
+          val f = Fixture()
+          if !chunked then f.res.contentLength(2000)
+          val out = f.res.body()
+          assertThrows[EOFException](withFile(out.transferFrom(_, 0, 2000)))
+          assert(!f.res.finish())
+      test("HEAD"):
+        val f = Fixture(isHead = true)
+        f.res.contentLength(1000)
+        val out = f.res.body()
+        withFile(out.transferFrom(_, 0, 1000))
+        out.close()
+        assert(f.head.contains("content-length: 1000"))
+        assert(f.rawBody == "")
+
     test("write deadline"):
       test("expired before writing"):
-        val guard = WriteGuard(() => ())
-        val res = ServerResponse(ConnectionOutput(GuardedOutputStream(ByteArrayOutputStream(), guard), 64, 16), guard, false, true, true, 10.seconds)
+        val guard = IoGuard.unchecked("write")
+        val res = ServerResponse(ConnectionOutput(Sink(), guard, 256), guard, false, true, true, 10.seconds)
         res.writeTimeout(Duration.Zero)
         val out = res.body()
-        assertThrows[SocketTimeoutException](out.write(("x" * 100).getBytes(ISO_8859_1)))
+        assertThrows[SocketTimeoutException](out.write(("x" * 300).getBytes(ISO_8859_1)))
         assertThrows[IOException](out.write(1))
         assert(!res.finish())
       test("watchdog unblocks a stuck write"):
         val released = new CountDownLatch(1)
         // a socket whose peer doesn't read: blocks until closed
-        val stuck = new OutputStream:
-          def write(b: Int): Unit =
+        val stuck = new GatheringByteChannel:
+          def write(src: ByteBuffer): Int =
             released.await()
             throw new IOException("socket closed")
-        val guard = WriteGuard(() => released.countDown())
+          def write(srcs: Array[ByteBuffer], offset: Int, length: Int): Long =
+            write(srcs(offset)).toLong
+          def write(srcs: Array[ByteBuffer]): Long = write(srcs(0)).toLong
+          def isOpen = true
+          def close() = ()
+        val guard = IoGuard("write", () => released.countDown())
         val watchdog = Watchdog(10.millis)
         watchdog.register(guard)
         try
-          val res = ServerResponse(ConnectionOutput(GuardedOutputStream(stuck, guard), 64, 16), guard, false, true, true, 50.millis)
+          val res = ServerResponse(ConnectionOutput(stuck, guard, 256), guard, false, true, true, 50.millis)
           val out = res.body()
           val start = System.nanoTime()
           assertThrows[SocketTimeoutException]:
-            out.write(("x" * 100).getBytes(ISO_8859_1))
+            out.write(("x" * 300).getBytes(ISO_8859_1))
           val elapsed = (System.nanoTime() - start) / 1_000_000
           assert(elapsed >= 40 && elapsed < 2000)
           assert(!res.finish())

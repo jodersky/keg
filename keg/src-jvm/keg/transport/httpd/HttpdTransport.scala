@@ -64,7 +64,9 @@ class HttpdTransport(
       session = Map.empty,
       flash = Map.empty,
       getBody = () => body,
-      remoteIp = req.remoteAddress().getAddress,
+      remoteIp = req.remoteAddress() match
+        case a: java.net.InetSocketAddress => a.getAddress
+        case _ => java.net.InetAddress.getLoopbackAddress, // only TCP listeners for now
       clientCertificate = req.tlsSession().flatMap(Ssl.extractClientCert)
     )
 
@@ -106,7 +108,7 @@ class HttpdTransport(
   private val server = h.HttpServer(
     fn,
     listeners.map:
-      case Listener.Http(host, port) => h.Listener(host, port)
+      case Listener.Http(host, port) => h.Listener.Tcp(host, port)
       case _: Listener.Https =>
         throw UnsupportedOperationException("HTTPS is not supported by the httpd transport yet")
   )
@@ -114,11 +116,12 @@ class HttpdTransport(
   def start(): Unit = server.start()
 
   def getListeners: Seq[Listener] =
-    server.boundAddresses.map: address =>
-      val host = address.getAddress match
-        case ipv6: java.net.Inet6Address => HttpdTransport.compactIpv6(ipv6)
-        case other => other.getHostAddress
-      Listener.Http(host, address.getPort)
+    server.boundAddresses.collect:
+      case address: java.net.InetSocketAddress =>
+        val host = address.getAddress match
+          case ipv6: java.net.Inet6Address => HttpdTransport.compactIpv6(ipv6)
+          case other => other.getHostAddress
+        Listener.Http(host, address.getPort)
 
   def stop(): Unit = server.stop()
 
