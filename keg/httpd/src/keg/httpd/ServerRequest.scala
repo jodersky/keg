@@ -16,6 +16,7 @@ private[httpd] final class ServerRequest(
   fieldParser: HeadParser,
   defaultMaxBodySize: Long,
   defaultBodyTimeout: Duration,
+  defaultMinBodyRate: DataRate,
   remote: SocketAddress,
   tls: Option[SSLSession],
   sendContinue: () => Unit
@@ -31,7 +32,11 @@ private[httpd] final class ServerRequest(
   def remoteAddress(): SocketAddress = remote
   def tlsSession(): Option[SSLSession] = tls
 
-  def body(maxSize: Long | Null, timeout: Duration | Null): java.io.InputStream =
+  def body(
+    maxSize: Long | Null,
+    timeout: Duration | Null,
+    minRate: DataRate | Null
+  ): java.io.InputStream =
     if stream != null then throw new IllegalStateException("body() may only be called once")
     val max: Long = maxSize match
       case null => defaultMaxBodySize
@@ -41,6 +46,9 @@ private[httpd] final class ServerRequest(
       case null => defaultBodyTimeout
       case d: Duration => d
     require(t ne Duration.Undefined, "timeout must not be Duration.Undefined")
+    val rate: DataRate = minRate match
+      case null => defaultMinBodyRate
+      case r: DataRate => r
 
     head.framing match
       case Framing.Length(n) if n > max =>
@@ -51,6 +59,7 @@ private[httpd] final class ServerRequest(
       case _ =>
 
     setDeadline(t)
+    in.setMinRate(rate)
     if head.expectContinue && head.framing != Framing.Length(0) then
       sendContinue()
       continued = true
@@ -97,6 +106,7 @@ private[httpd] final class ServerRequest(
         openStream(Long.MaxValue)
       case s: BodyInputStream => s
     in.setDeadline(deadline)
+    in.setMinRate(DataRate.Off) // bounded by the deadline
     s.drain(maxDrain)
 
   private object Broken extends BodyInputStream:

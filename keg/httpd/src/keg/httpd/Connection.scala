@@ -89,6 +89,8 @@ private[httpd] final class Connection(
     while keepAlive do
       // wait for the next request
       writeGuard.clearDeadline()
+      writeGuard.setMinRate(DataRate.Off)
+      in.setMinRate(DataRate.Off)
       in.setIdleTimeout(idleTimeoutMillis)
       idle = true
       if stopping() then return
@@ -133,6 +135,7 @@ private[httpd] final class Connection(
       http11 = head.version == "HTTP/1.1",
       requestKeepAlive = head.keepAlive,
       defaultWriteTimeout = config.writeTimeout,
+      defaultMinWriteRate = config.minWriteRate,
       closing = stopping
     )
     val req = ServerRequest(
@@ -141,6 +144,7 @@ private[httpd] final class Connection(
       parser,
       config.maxBodySize,
       config.bodyTimeout,
+      config.minBodyRate,
       remote,
       None,
       () => res.sendContinue()

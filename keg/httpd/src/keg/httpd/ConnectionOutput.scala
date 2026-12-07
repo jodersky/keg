@@ -53,7 +53,7 @@ private[httpd] final class ConnectionOutput(
     if end > 0 then
       _sends += 1
       val bb = slice(0, end)
-      while bb.hasRemaining do guard.guard(socket.write(bb))
+      while bb.hasRemaining do write(bb)
     end = 0
 
   def flush(): Unit = send()
@@ -65,7 +65,7 @@ private[httpd] final class ConnectionOutput(
     */
   def writeDirect(b: Array[Byte]): Unit =
     val bb = ByteBuffer.wrap(b)
-    while bb.hasRemaining do guard.guard(socket.write(bb))
+    while bb.hasRemaining do write(bb)
 
   /** Send pending bytes, then `count` bytes of `file` from `position`,
     * without copying them through the buffer where possible (the channel's
@@ -79,7 +79,8 @@ private[httpd] final class ConnectionOutput(
     var pos = position
     val end = position + count
     while pos < end do
-      val n = guard.guard(file.transferTo(pos, end - pos, socket))
+      val n = guard.guard(end - pos)(file.transferTo(pos, end - pos, socket))
+      guard.transferred(n)
       if n == 0 && pos >= file.size() then
         throw new EOFException(s"file ended after ${pos - position} of $count bytes")
       pos += n
@@ -94,8 +95,17 @@ private[httpd] final class ConnectionOutput(
       if !bufs(i).hasRemaining then i += 1
       else if i == bufs.length - 1 then
         // a plain write is cheaper than writev with one buffer
-        guard.guard(socket.write(bufs(i)))
-      else guard.guard(socket.write(bufs, i, bufs.length - i))
+        write(bufs(i))
+      else
+        var remaining = 0L
+        var j = i
+        while j < bufs.length do
+          remaining += bufs(j).remaining
+          j += 1
+        guard.transferred(guard.guard(remaining)(socket.write(bufs, i, bufs.length - i)))
+
+  private def write(bb: ByteBuffer): Unit =
+    guard.transferred(guard.guard(bb.remaining)(socket.write(bb)))
 
   /** Drop pending bytes. */
   def discard(): Unit = end = 0

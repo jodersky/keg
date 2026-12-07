@@ -37,7 +37,7 @@ object BodyTest extends TestSuite:
     var continues = 0
     val head = p.parseRequest(in)
     val request = ServerRequest(
-      head, in, p, maxBodySize, timeout,
+      head, in, p, maxBodySize, timeout, DataRate.Off,
       InetSocketAddress("127.0.0.1", 1234), None,
       () => continues += 1
     )

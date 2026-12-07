@@ -2,6 +2,24 @@ package keg.httpd
 
 import scala.concurrent.duration.*
 
+/** A minimum data rate, to cut off clients that send or receive too slowly
+  * (e.g. slowloris attacks), while allowing long transfers.
+  *
+  * The rate is measured over the time spent waiting for the client: the
+  * bytes transferred, divided by the time spent blocked in reads (or writes).
+  * Time the application spends elsewhere, e.g. processing, doesn't count. The
+  * first `grace` of waiting is free, to tolerate slow starts.
+  *
+  * @param bytesPerSecond the minimum rate. 0 means no minimum, see [[DataRate.Off]].
+  */
+case class DataRate(bytesPerSecond: Long, grace: FiniteDuration = 5.seconds):
+  require(bytesPerSecond >= 0, "rate must not be negative")
+  require(grace >= Duration.Zero, "grace period must not be negative")
+
+object DataRate:
+  /** No minimum rate. */
+  val Off: DataRate = DataRate(0)
+
 /** An incoming HTTP request. */
 trait Request:
 
@@ -40,7 +58,8 @@ trait Request:
     * The stream returns EOF at the end of the body. It throws an IOException
     * when a limit is broken or the body is malformed:
     *   - [[PayloadTooLargeException]] when more than `maxSize` bytes are read,
-    *   - `java.net.SocketTimeoutException` when the deadline has passed,
+    *   - `java.net.SocketTimeoutException` when the deadline has passed, or
+    *     the client sends slower than `minRate`,
     *   - [[MalformedRequestException]] for invalid chunked encoding.
     *
     * If one of these propagates out of the handler before the response is
@@ -54,6 +73,8 @@ trait Request:
     *   default.
     * @param timeout the deadline for reading the whole body, counted from now.
     *   Use Duration.Inf for no deadline. `null` uses the server's default.
+    * @param minRate the minimum rate at which the client must send the body.
+    *   Use DataRate.Off for no minimum. `null` uses the server's default.
     *
     * @throws PayloadTooLargeException immediately, without reading anything,
     *   if the declared content length exceeds `maxSize`
@@ -61,10 +82,14 @@ trait Request:
     */
   def body(
     maxSize: Long | Null = null,
-    timeout: Duration | Null = null
+    timeout: Duration | Null = null,
+    minRate: DataRate | Null = null
   ): java.io.InputStream
 
   /** Trailers sent after a chunked body. Empty if there were none.
+    *
+    * Trailers are read with the body, under the limits passed to [[body]]
+    * (and bounded in size like headers), so this method does no I/O.
     *
     * @throws IllegalStateException if the body has not been read to the end
     */
@@ -181,6 +206,15 @@ trait Response:
     * the server's default. Use Duration.Inf for no deadline.
     */
   def writeTimeout(timeout: Duration): Unit
+
+  /** Set the minimum rate at which the client must receive the response,
+    * counted from now. Overrides the server's default. Use DataRate.Off for no
+    * minimum.
+    *
+    * A client that reads slower gets its connection closed, and writes to the
+    * body throw a `java.net.SocketTimeoutException`.
+    */
+  def minWriteRate(rate: DataRate): Unit
 
   /** Commit status and headers, and get a stream for the body.
     *

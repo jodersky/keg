@@ -42,6 +42,9 @@ private[httpd] final class BufferedInput(
     idleNanos = millis * 1_000_000L
     guard.clearDeadline()
 
+  /** Enforce a minimum rate on subsequent reads, see [[IoGuard]]. */
+  def setMinRate(rate: DataRate): Unit = guard.setMinRate(rate)
+
   /** Number of bytes buffered, which can be read without blocking. */
   def buffered: Int = lim - pos
 
@@ -78,6 +81,8 @@ private[httpd] final class BufferedInput(
     while n == 0 do
       if !hasDeadline && idleNanos > 0 then guard.setDeadline(System.nanoTime() + idleNanos)
       bb.clear()
-      n = guard.guard(in.read(bb))
-    if n > 0 then lim = n
+      n = guard.guard(0)(in.read(bb))
+    if n > 0 then
+      lim = n
+      guard.transferred(n)
     n

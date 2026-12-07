@@ -382,3 +382,59 @@ object ServerTest extends TestSuite:
             assert(r.statusCode() == 200)
             assert(java.util.Arrays.equals(r.body(), data))
       finally Files.delete(path)
+
+    test("minimum rates"):
+      /** Send a POST with a body of `n` bytes, one byte every `interval`. */
+      def trickle(port: Int, n: Int, interval: FiniteDuration): Client =
+        val c = Client(port)
+        c.send(s"POST / HTTP/1.1\r\nhost: x\r\ncontent-length: $n\r\n\r\n")
+        Thread.ofVirtual().start: () =>
+          try
+            for _ <- 1 to n do
+              Thread.sleep(interval.toMillis)
+              c.send("x")
+          catch case _: java.io.IOException => () // cut off
+        c
+
+      /** Runs `f` in the handler, and returns what it returned or threw. */
+      def handled(config: ServerConfig, client: Int => Any)(f: (Request, Response) => Any): Any =
+        val result = new java.util.concurrent.CompletableFuture[Any]
+        val handler: (Request, Response) => Unit = (req, res) =>
+          try result.complete(f(req, res))
+          catch case e: Throwable =>
+            result.complete(e)
+            throw e
+        withServer(handler, config): server =>
+          client(server.port)
+          result.get(10, java.util.concurrent.TimeUnit.SECONDS)
+
+      val slowBody = ServerConfig(minBodyRate = DataRate(1000, 200.millis), bodyTimeout = Duration.Inf)
+
+      test("slow body is cut off"):
+        val start = System.nanoTime()
+        val r = handled(slowBody, trickle(_, 100, 50.millis)): (req, _) =>
+          req.body().readAllBytes().length
+        val elapsed = (System.nanoTime() - start) / 1_000_000
+        r match
+          case e: SocketTimeoutException => assert(e.getMessage.contains("rate below 1000 bytes/s"))
+          case other => assert(other == "a timeout")
+        assert(elapsed < 2000) // the whole body would take 5s
+
+      test("per-request override"):
+        val r = handled(slowBody, trickle(_, 10, 50.millis)): (req, res) =>
+          val n = req.body(minRate = DataRate.Off).readAllBytes().length
+          res.body().close()
+          n
+        assert(r == 10)
+
+      test("slow reader is cut off"):
+        val config = ServerConfig(minWriteRate = DataRate(10_000_000, 200.millis), writeTimeout = Duration.Inf)
+        def neverReads(port: Int) = Client(port).send("GET / HTTP/1.1\r\nhost: x\r\n\r\n")
+        val r = handled(config, neverReads): (_, res) =>
+          val out = res.body()
+          val chunk = new Array[Byte](64 * 1024)
+          for _ <- 1 to 4096 do out.write(chunk) // 256 MiB
+          out.close()
+        r match
+          case e: SocketTimeoutException => assert(e.getMessage.contains("write rate below"))
+          case other => assert(other == "a timeout")

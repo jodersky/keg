@@ -516,6 +516,37 @@ object ResponseTest extends TestSuite:
         assert(f.head.contains("content-length: 1000"))
         assert(f.rawBody == "")
 
+    test("minimum write rate"):
+      // a client that doesn't read: writes block until the channel is closed
+      val released = new CountDownLatch(1)
+      val stuck = new GatheringByteChannel:
+        def write(src: ByteBuffer): Int =
+          released.await()
+          throw new IOException("socket closed")
+        def write(srcs: Array[ByteBuffer], offset: Int, length: Int): Long =
+          write(srcs(offset)).toLong
+        def write(srcs: Array[ByteBuffer]): Long = write(srcs(0)).toLong
+        def isOpen = true
+        def close() = ()
+      val guard = IoGuard("write", () => released.countDown())
+      val watchdog = Watchdog(10.millis)
+      watchdog.register(guard)
+      try
+        val res = ServerResponse(
+          ConnectionOutput(stuck, guard, 256), guard, false, true, true, Duration.Inf,
+          defaultMinWriteRate = DataRate(1000, 100.millis)
+        )
+        val out = res.body()
+        val start = System.nanoTime()
+        val e = assertThrows[SocketTimeoutException]:
+          out.write(("x" * 400).getBytes(ISO_8859_1))
+        val elapsed = (System.nanoTime() - start) / 1_000_000
+        assert(e.getMessage.contains("rate below 1000 bytes/s"))
+        // the write is credited with its ~500 bytes (head and data), so it
+        // fails only after grace + 500 bytes / 1000 bytes/s
+        assert(elapsed >= 450 && elapsed < 3000)
+      finally watchdog.stop()
+
     test("write deadline"):
       test("expired before writing"):
         val guard = IoGuard.unchecked("write")

@@ -52,6 +52,8 @@ enum Listener:
   * @param bodyTimeout default for `Request.body(timeout)`
   * @param writeTimeout default for `Response.writeTimeout`, counted from when
   *   the response starts being sent
+  * @param minBodyRate default for `Request.body(minRate)`
+  * @param minWriteRate default for `Response.minWriteRate`
   * @param maxDrainSize if a handler leaves at most this many bytes of a
   *   request body unread, the server discards them and reuses the connection.
   *   Otherwise it closes the connection.
@@ -69,6 +71,8 @@ case class ServerConfig(
   maxBodySize: Long = 10L * 1024 * 1024,
   bodyTimeout: Duration = 60.seconds,
   writeTimeout: Duration = 60.seconds,
+  minBodyRate: DataRate = DataRate(240, 5.seconds),
+  minWriteRate: DataRate = DataRate(240, 5.seconds),
   maxDrainSize: Long = 64 * 1024,
   drainTimeout: FiniteDuration = 5.seconds,
   maxConnections: Int = 10_000

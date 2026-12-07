@@ -31,6 +31,7 @@ private[httpd] final class ServerResponse(
   http11: Boolean,
   requestKeepAlive: Boolean,
   defaultWriteTimeout: Duration,
+  defaultMinWriteRate: DataRate = DataRate.Off,
   closing: () => Boolean = () => false
 ) extends Response:
   import ServerResponse.*
@@ -42,6 +43,7 @@ private[httpd] final class ServerResponse(
   private var length = -1L
   private var closeRequested = false
   private var timeoutSet = false
+  private var rateSet = false
 
   private var trailers: Headers.Builder | Null = null
   private var stream: BodyStream | Null = null
@@ -82,6 +84,15 @@ private[httpd] final class ServerResponse(
     require(timeout ne Duration.Undefined, "timeout must not be Duration.Undefined")
     timeoutSet = true
     guard.setTimeout(timeout)
+
+  def minWriteRate(rate: DataRate): Unit =
+    rateSet = true
+    guard.setMinRate(rate)
+
+  /** Apply the defaults for limits the application hasn't set. */
+  private def applyLimits(): Unit =
+    if !timeoutSet then guard.setTimeout(defaultWriteTimeout)
+    if !rateSet then guard.setMinRate(defaultMinWriteRate)
 
   def body(): BodyOutputStream =
     checkOpen()
@@ -137,7 +148,7 @@ private[httpd] final class ServerResponse(
   /** Send `100 Continue`, unless the head has already been sent. */
   def sendContinue(): Unit =
     if !headSent then
-      if !timeoutSet then guard.setTimeout(defaultWriteTimeout)
+      applyLimits()
       // body data may be buffered already; this must go out before it
       out.writeDirect(Continue)
 
@@ -178,7 +189,7 @@ private[httpd] final class ServerResponse(
     framing = f
     _keepAlive = requestKeepAlive && !closeRequested && f != Framing.CloseDelimited &&
       !closing()
-    if !timeoutSet then guard.setTimeout(defaultWriteTimeout)
+    applyLimits()
 
     val sb = new java.lang.StringBuilder(256)
     sb.append("HTTP/1.1 ").append(statusCode).append(' ')
