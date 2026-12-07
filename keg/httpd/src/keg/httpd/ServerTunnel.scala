@@ -9,6 +9,7 @@ import scala.concurrent.duration.*
   * sent right after the request (e.g. a first websocket frame) are not lost.
   *
   * @param shutdownOutput half-closes the connection
+  * @param close closes the connection
   * @param register registers a shutdown hook with the connection
   */
 private[httpd] final class ServerTunnel(
@@ -18,6 +19,7 @@ private[httpd] final class ServerTunnel(
   defaultReadTimeout: Duration,
   defaultWriteTimeout: Duration,
   shutdownOutput: () => Unit,
+  close: () => Unit,
   register: (() => Unit) => Unit
 ) extends Tunnel:
 
@@ -41,6 +43,8 @@ private[httpd] final class ServerTunnel(
     writeTimeoutValue = timeout
 
   def onShutdown(f: () => Unit): Unit = register(f)
+
+  def abort(): Unit = close()
 
   val in: InputStream = new InputStream:
     def read(): Int = input.read()

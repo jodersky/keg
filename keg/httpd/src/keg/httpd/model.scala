@@ -300,6 +300,12 @@ trait Tunnel:
     */
   def writeTimeout(timeout: Duration): Unit
 
+  /** Close the connection right away, e.g. when the peer misbehaves or stops
+    * responding. Blocked reads and writes fail. May be called from any
+    * thread.
+    */
+  def abort(): Unit
+
   /** Call `f` once when the server stops gracefully, or right away if it is
     * stopping already. Lets the protocol on top end properly (e.g. a
     * websocket close) before the server is killed.

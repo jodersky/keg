@@ -160,6 +160,7 @@ private[httpd] final class Connection(
         () =>
           try channel.shutdownOutput()
           catch case _: IOException => (),
+        () => close(),
         register
       )
     val res = ServerResponse(
