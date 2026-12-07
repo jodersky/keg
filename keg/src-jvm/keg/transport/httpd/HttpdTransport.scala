@@ -1,0 +1,127 @@
+package keg.transport.httpd
+
+import keg.model.{Cookie, Data, RawResponse, Request, Response, WsResponse}
+import keg.transport.{BackendServer, Listener, Ssl, Transport}
+import keg.httpd as h
+
+/** A transport based on keg's own HTTP/1.1 server (plain sockets and virtual
+  * threads).
+  *
+  * Not supported yet: HTTPS listeners and websockets.
+  */
+object HttpdTransport extends Transport:
+  def init(listeners: Seq[Listener], handler: Request => RawResponse): BackendServer =
+    HttpdTransport(listeners, handler)
+
+  // TODO: copied from UndertowTransport, share it once both are settled
+  private def compactIpv6(addr: java.net.Inet6Address): String =
+    val bytes = addr.getAddress() // 16 bytes, big-endian
+    val hextets = Array.tabulate(8)(i => ((bytes(2 * i) & 0xff) << 8) | (bytes(2 * i + 1) & 0xff))
+
+    // Find the longest run of consecutive zero hextets, leftmost on tie
+    var bestStart = -1
+    var bestLen = 0
+    var i = 0
+    while i < 8 do
+      if hextets(i) == 0 then
+        var j = i
+        while j < 8 && hextets(j) == 0 do j += 1
+        val len = j - i
+        if len > bestLen then
+          bestLen = len
+          bestStart = i
+        i = j
+      else
+        i += 1
+
+    if bestLen == 0 then
+      hextets.map(_.toHexString).mkString(":")
+    else
+      val before = hextets.slice(0, bestStart).map(_.toHexString).mkString(":")
+      val after  = hextets.slice(bestStart + bestLen, 8).map(_.toHexString).mkString(":")
+      s"$before::$after"
+
+class HttpdTransport(
+  listeners: Seq[Listener],
+  handler: Request => RawResponse
+) extends BackendServer:
+  private val fn: (h.Request, h.Response) => Unit = (req, res) =>
+    val pairs = Seq.newBuilder[(String, String)]
+    req.headers().foreach((name, value) => pairs += name -> value)
+    val headers = keg.util.MultiDict.fromPairs(pairs.result())
+
+    // the framework may ask for the body several times, but it can only be
+    // opened once
+    lazy val body = req.body()
+
+    val request = Request(
+      method = req.method(),
+      target = req.target(),
+      headers = headers,
+      pathParams = Map.empty,
+      remainingPathSegments = IndexedSeq.empty,
+      cookies = Cookie.fromHeaderValue(headers.getAll("cookie").toSeq).map(c => c.name -> c).toMap,
+      session = Map.empty,
+      flash = Map.empty,
+      getBody = () => body,
+      remoteIp = req.remoteAddress().getAddress,
+      clientCertificate = req.tlsSession().flatMap(Ssl.extractClientCert)
+    )
+
+    handler(request) match
+      case response: Response[Data] @unchecked => send(response, res)
+      case _: WsResponse =>
+        throw UnsupportedOperationException("websockets are not supported by the httpd transport yet")
+
+  private def send(response: Response[Data], res: h.Response): Unit =
+    val data = response.data
+    res.status(response.status)
+
+    // Headers set on the response override those of the data with the same
+    // name (e.g. a custom content-type).
+    val overridden = response.headers.map(_._1.toLowerCase).toSet
+    for (name, value) <- data.headers if !overridden(name.toLowerCase) do
+      header(res, name, value)
+    for (name, value) <- response.headers do
+      header(res, name, value)
+
+    for cookie <- response.cookies do
+      res.header("set-cookie", Cookie.toHeaderValue(cookie))
+
+    data.contentLength.foreach(res.contentLength)
+
+    val out = res.body()
+    data.write(out)
+    out.close()
+
+  /** Set a header, translating those that the server manages itself. */
+  private def header(res: h.Response, name: String, value: String): Unit =
+    name.toLowerCase match
+      case "content-length" => value.trim.toLongOption.foreach(res.contentLength)
+      case "connection" =>
+        if value.split(',').exists(_.trim.equalsIgnoreCase("close")) then res.closeConnection()
+      case "transfer-encoding" => // chosen by the server
+      case _ => res.header(name, value)
+
+  private val server = h.HttpServer(
+    fn,
+    listeners.map:
+      case Listener.Http(host, port) => h.Listener(host, port)
+      case _: Listener.Https =>
+        throw UnsupportedOperationException("HTTPS is not supported by the httpd transport yet")
+  )
+
+  def start(): Unit = server.start()
+
+  def getListeners: Seq[Listener] =
+    server.boundAddresses.map: address =>
+      val host = address.getAddress match
+        case ipv6: java.net.Inet6Address => HttpdTransport.compactIpv6(ipv6)
+        case other => other.getHostAddress
+      Listener.Http(host, address.getPort)
+
+  def stop(): Unit = server.stop()
+
+  def kill(): Unit = server.kill()
+
+  def awaitTermination(): Unit = server.awaitTermination()

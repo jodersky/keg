@@ -1,0 +1,230 @@
+package keg.httpd
+
+import scala.concurrent.duration.*
+
+/** An incoming HTTP request. */
+trait Request:
+
+  /** The method, exactly as sent. Methods are case-sensitive. */
+  def method(): String
+
+  /** The raw request target, e.g. "/a%20b?x=1".
+    *
+    * Not decoded or normalized: parsing the path and query is up to the
+    * application.
+    */
+  def target(): String
+
+  /** "HTTP/1.1" or "HTTP/1.0". */
+  def version(): String
+
+  def headers(): Headers
+
+  def remoteAddress(): java.net.InetSocketAddress
+
+  /** The TLS session, if the connection is secure. Gives access to client
+    * certificates.
+    */
+  def tlsSession(): Option[javax.net.ssl.SSLSession]
+
+  /** Open the request body. May be called only once.
+    *
+    * If the request declared `Expect: 100-continue`, `100 Continue` is sent at
+    * this point (and only if the declared length is within `maxSize`). If the
+    * handler never calls this, the client is never asked to send the body.
+    *
+    * The stream returns EOF at the end of the body. It throws an IOException
+    * when a limit is broken or the body is malformed:
+    *   - [[PayloadTooLargeException]] when more than `maxSize` bytes are read,
+    *   - `java.net.SocketTimeoutException` when the deadline has passed,
+    *   - [[MalformedRequestException]] for invalid chunked encoding.
+    *
+    * If one of these propagates out of the handler before the response is
+    * committed, the server replies with 413, 408 or 400 respectively. In all
+    * cases, the connection is closed afterwards.
+    *
+    * If the handler returns without reading the whole body, the server either
+    * discards the rest (if it is known and small) or closes the connection.
+    *
+    * @param maxSize the maximum body size, in bytes. `null` uses the server's
+    *   default.
+    * @param timeout the deadline for reading the whole body, counted from now.
+    *   Use Duration.Inf for no deadline. `null` uses the server's default.
+    *
+    * @throws PayloadTooLargeException immediately, without reading anything,
+    *   if the declared content length exceeds `maxSize`
+    * @throws IllegalStateException if called more than once
+    */
+  def body(
+    maxSize: Long | Null = null,
+    timeout: Duration | Null = null
+  ): java.io.InputStream
+
+  /** Trailers sent after a chunked body. Empty if there were none.
+    *
+    * @throws IllegalStateException if the body has not been read to the end
+    */
+  def trailers(): Headers
+
+/** The request body exceeds the allowed size. */
+class PayloadTooLargeException(val limit: Long)
+    extends java.io.IOException(s"request body exceeds $limit bytes")
+
+/** The request body is not valid (e.g. broken chunked encoding). */
+class MalformedRequestException(message: String)
+    extends java.io.IOException(message)
+
+/** Mutable interface for sending responses.
+  *
+  * A response is a state machine:
+  *
+  * ```
+  * open --body()--> streaming --close()--> [sent]
+  *   \--websocket()--> [websocket]
+  * ```
+  *
+  * In the open state, the status, headers and other metadata may be set.
+  * Calling [[body]] commits them, and the response is complete once the body
+  * stream is closed.
+  *
+  * The server owns message framing: `content-length`, `transfer-encoding` and
+  * `connection` cannot be set as headers. Use [[contentLength]] and
+  * [[closeConnection]] instead. Depending on these, the body is sent with a
+  * fixed length, chunked, or delimited by closing the connection (HTTP/1.0
+  * clients).
+  *
+  * If the handler returns without closing the body stream, the response is
+  * considered incomplete, which is an application bug. The server logs an
+  * error and:
+  *   - sends a 500 if nothing was sent yet,
+  *   - otherwise aborts the connection without terminating the body, so that
+  *     the client sees a truncated response.
+  *
+  * Closing or reusing the underlying connection is handled by the server once
+  * the handler returns.
+  */
+trait Response:
+
+  /** Set the HTTP status code and optional reason phrase. A standard reason
+    * phrase is used if the message is empty. Defaults to 200.
+    *
+    * @throws IllegalStateException if not open
+    * @throws IllegalArgumentException if the code is not in 200..599
+    */
+  def status(code: Int, message: String = ""): Unit
+
+  /** Add an HTTP header. Names are lowercased. Calling it again with the same
+    * name adds another value; it doesn't replace the first one.
+    *
+    * @throws IllegalStateException if not open
+    * @throws IllegalArgumentException if the name is not a valid token, the
+    *   value contains CR, LF or NUL, or the name is reserved by the server
+    *   (content-length, transfer-encoding, connection)
+    */
+  def header(name: String, value: String): Unit
+
+  /** Declare the exact length of the body.
+    *
+    * The body stream enforces it: writing past it throws an IOException, and
+    * closing the stream before reaching it aborts the connection. Without a
+    * declared length, the body is chunked (or delimited by closing the
+    * connection for HTTP/1.0 clients).
+    *
+    * @throws IllegalStateException if not open
+    */
+  def contentLength(length: Long): Unit
+
+  /** Close the connection after this response instead of reusing it.
+    *
+    * The server may also decide to close on its own, for example if the
+    * request body wasn't fully read or the client asked for it.
+    */
+  def closeConnection(): Unit
+
+  /** Set the deadline for writing the response, counted from now. Overrides
+    * the server's default. Use Duration.Inf for no deadline.
+    */
+  def writeTimeout(timeout: Duration): Unit
+
+  /** Commit status and headers, and get a stream for the body.
+    *
+    * The response is complete only once this stream is closed (see class
+    * doc).
+    *
+    * The stream is buffered: nothing is sent until the buffer fills up, the
+    * stream is flushed, or it is closed. If no content length was declared, a
+    * body that is closed while still fully buffered (and without trailers) is
+    * sent with a content length; otherwise it is chunked. Call `flush()` to
+    * send buffered data right away, e.g. for server-sent events.
+    *
+    * For HEAD requests and 204/304 responses, the headers are sent as set
+    * (including the content length) and any bytes written are discarded.
+    *
+    * @throws IllegalStateException if not open
+    */
+  def body(): java.io.OutputStream
+
+  /** Add a trailer, sent when the body stream is closed.
+    *
+    * It is up to the application to make sure that sending a trailer is
+    * appropriate (e.g. by having sent a `trailer` header).
+    *
+    * @throws IllegalStateException if the body is not chunked (a content length
+    *   was declared, or the client does not support chunked encoding) or has
+    *   already been closed
+    */
+  def trailer(name: String, value: String): Unit
+
+  // TODO(design): replace websocket() with a protocol-agnostic tunnel, and
+  // build websockets on top of it (in a utility layer). This also enables
+  // proxying upgraded connections and CONNECT. Sketch, to fit HTTP/1.1 and
+  // HTTP/2 (RFC 8441 extended CONNECT) alike:
+  //
+  //   Request.upgradeProtocol(): Option[String]
+  //     the `Upgrade` header (HTTP/1.1) or `:protocol` (HTTP/2)
+  //   Response.tunnel(): Tunnel
+  //     accepts the upgrade or CONNECT; the server picks the status (101 for
+  //     an HTTP/1.1 upgrade, 200 for CONNECT) and sends the headers set so far
+  //   trait Tunnel:
+  //     in, out                  blocking byte streams; closing `out` ends our
+  //                              side (half-close / END_STREAM)
+  //     readTimeout(d)           per tunnel; SO_TIMEOUT in HTTP/1.1, a server
+  //                              deadline per stream in HTTP/2
+  //     writeTimeout(d)          as for responses
+  //     onShutdown(f)            called once on graceful stop (on the stopping
+  //                              thread), or right away if stopping already;
+  //                              lets the layer above close properly (e.g.
+  //                              websocket close 1001) before kill()
+  //
+  // The tunnel ends when the handler returns: the connection is closed in
+  // HTTP/1.1, the stream reset (if still open) in HTTP/2. In HTTP/2 there's no
+  // Sec-WebSocket-Key/Accept, so the websocket layer picks the handshake from
+  // the request's version.
+
+  /** Treat the connection as a websocket.
+    *
+    * As with other headers, the application is responsible for sending the
+    * corresponding upgrade headers.
+    *
+    * This call blocks for the lifetime of the websocket session: it commits
+    * the response, runs `handler`, and returns once the session has ended. The websocket is closed as soon as `handler` returns.
+    *
+    * Control frames (ping/pong, close) are handled by the server. Incoming
+    * messages are buffered in a bounded queue and consumed by
+    * `WsConnection.receive()`, which is also notified on server shutdown.
+    *
+    * @throws IllegalStateException if a body has already been sent
+    */
+  def websocket(handler: WsConnection => Unit, options: WsOptions): Unit
+
+trait WsConnection:
+  def send() = ???
+  def receive() = ???
+  def abort() = ???
+  def awaitClose() = ???
+
+case class WsOptions(
+  closeTimeout: FiniteDuration = 10.seconds,
+  keepaliveInterval: FiniteDuration = 30.seconds,
+  keepaliveTimeout: FiniteDuration = 75.seconds
+)

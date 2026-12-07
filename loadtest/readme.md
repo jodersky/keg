@@ -61,6 +61,7 @@ ones are:
 |---|---|---|
 | `jvm-undertow` | JVM | undertow |
 | `jvm-uhttp` | JVM | uhttp |
+| `jvm-httpd` | JVM | httpd |
 | `native-uhttp` | Scala Native | uhttp |
 
 ### Scenarios
