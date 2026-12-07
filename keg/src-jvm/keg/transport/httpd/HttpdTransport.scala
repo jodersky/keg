@@ -7,7 +7,7 @@ import keg.httpd as h
 /** A transport based on keg's own HTTP/1.1 server (plain sockets and virtual
   * threads).
   *
-  * Not supported yet: HTTPS listeners and websockets.
+  * Not supported yet: HTTPS listeners.
   */
 object HttpdTransport extends Transport:
   def init(listeners: Seq[Listener], handler: Request => RawResponse): BackendServer =
@@ -72,8 +72,7 @@ class HttpdTransport(
 
     handler(request) match
       case response: Response[Data] @unchecked => send(response, res)
-      case _: WsResponse =>
-        throw UnsupportedOperationException("websockets are not supported by the httpd transport yet")
+      case ws: WsResponse => HttpdWs.serve(req, res, ws)
 
   private def send(response: Response[Data], res: h.Response): Unit =
     val data = response.data

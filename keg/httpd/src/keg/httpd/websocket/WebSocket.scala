@@ -147,6 +147,23 @@ trait WsSession:
     */
   def close(code: Int = 1000, reason: String = ""): Unit
 
+  /** Drop the connection without a closing handshake. [[receive]] then
+    * returns `Closed(1006, "aborted")`. Thread-safe, never blocks.
+    */
+  def abort(): Unit
+
+  /** Wait until the session is over, without consuming messages, and return
+    * how it ended (the same as the [[WsMessage.Closed]] that [[receive]]
+    * returns). Thread-safe.
+    */
+  def awaitClose(): WsMessage.Closed
+
+  /** Like `awaitClose()`, but gives up after `timeout`.
+    *
+    * @return None if the session wasn't over in time
+    */
+  def awaitClose(timeout: FiniteDuration): Option[WsMessage.Closed]
+
   /** Whether the server is stopping, see [[WsMessage.Shutdown]]. */
   def shuttingDown: Boolean
 

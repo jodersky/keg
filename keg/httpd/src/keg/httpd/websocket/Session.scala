@@ -5,7 +5,7 @@ import java.io.{ByteArrayOutputStream, EOFException, IOException, InputStream}
 import java.nio.ByteBuffer
 import java.nio.charset.{CharacterCodingException, CodingErrorAction}
 import java.nio.charset.StandardCharsets.UTF_8
-import java.util.concurrent.{LinkedBlockingDeque, Semaphore, TimeUnit}
+import java.util.concurrent.{CompletableFuture, LinkedBlockingDeque, Semaphore, TimeUnit, TimeoutException}
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
 import scala.concurrent.duration.*
@@ -39,6 +39,7 @@ private[websocket] final class Session(
   @volatile private var closeSentAt = 0L
   @volatile private var closedDelivered = false
   private val closedOnce = new AtomicBoolean(false)
+  private val ended = new CompletableFuture[WsMessage.Closed]()
 
   @volatile private var lastReceived = System.nanoTime()
   // while the reader waits for room in the queue, the client isn't read, so
@@ -86,6 +87,14 @@ private[websocket] final class Session(
     sendClose(code, r)
 
   def shuttingDown: Boolean = _shuttingDown
+
+  def abort(): Unit = abort("aborted")
+
+  def awaitClose(): WsMessage.Closed = ended.get()
+
+  def awaitClose(timeout: FiniteDuration): Option[WsMessage.Closed] =
+    try Some(ended.get(timeout.toNanos, TimeUnit.NANOSECONDS))
+    catch case _: TimeoutException => None
 
   // --- server API ------------------------------------------------------------
 
@@ -233,7 +242,10 @@ private[websocket] final class Session(
     if !finished then queue.put(m)
 
   private def deliverClosed(code: Int, reason: String): Unit =
-    if closedOnce.compareAndSet(false, true) then queue.put(WsMessage.Closed(code, reason))
+    if closedOnce.compareAndSet(false, true) then
+      val c = new WsMessage.Closed(code, reason)
+      queue.put(c)
+      ended.complete(c)
 
   private def readPayload(in: InputStream, length: Int, header: Array[Byte]): Array[Byte] =
     val payload = new Array[Byte](length)

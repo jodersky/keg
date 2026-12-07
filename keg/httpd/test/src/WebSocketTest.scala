@@ -317,6 +317,19 @@ object WebSocketTest extends TestSuite:
         assert(m == WsMessage.Closed(1006, "close timeout"))
         assert(millis >= 200 && millis < 3000)
 
+    test("abort and awaitClose"):
+      val r = Recording(): ws =>
+        val waiter = new CompletableFuture[WsMessage.Closed]
+        Thread.ofVirtual().start(() => waiter.complete(ws.awaitClose()))
+        assert(ws.awaitClose(50.millis).isEmpty)
+        ws.abort()
+        (ws.receive(), waiter.get(5, TimeUnit.SECONDS))
+      withServer(r.handler): server =>
+        val c = rawSession(server.port)
+        val closed = WsMessage.Closed(1006, "aborted")
+        assert(r.result() == (closed, closed))
+        assert(c.closed) // no close frame
+
     test("send after close"):
       val r = Recording(): ws =>
         ws.close()

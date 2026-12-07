@@ -1,11 +1,14 @@
 package keg.transport.httpd
 
 import utest.*
-import keg.model.{Cookie, Data, RawResponse, Request, Response}
+import keg.model.{Cookie, Data, RawResponse, Request, Response, Ws, WsConnection, WsResponse}
 import keg.transport.Listener
 import keg.transport.httpd.HttpdTransport
 import java.net.URI
-import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.net.http.{HttpClient, HttpRequest, HttpResponse, WebSocket}
+import java.nio.ByteBuffer
+import java.util.concurrent.{CompletionStage, LinkedBlockingQueue, TimeUnit}
+import scala.concurrent.duration.*
 
 object HttpdTransportTest extends TestSuite:
 
@@ -22,6 +25,41 @@ object HttpdTransportTest extends TestSuite:
   def send(port: Int, path: String, build: HttpRequest.Builder => HttpRequest.Builder = identity) =
     val req = build(HttpRequest.newBuilder(URI.create(s"http://127.0.0.1:$port$path"))).build()
     client.send(req, HttpResponse.BodyHandlers.ofString())
+
+  /** Collects what a JDK websocket client receives. */
+  class WsListener extends WebSocket.Listener:
+    val events = new LinkedBlockingQueue[Any]
+    override def onText(ws: WebSocket, data: CharSequence, last: Boolean): CompletionStage[?] =
+      events.put(data.toString)
+      ws.request(1)
+      null
+    override def onBinary(ws: WebSocket, data: ByteBuffer, last: Boolean): CompletionStage[?] =
+      val b = new Array[Byte](data.remaining)
+      data.get(b)
+      events.put(b.toSeq)
+      ws.request(1)
+      null
+    override def onClose(ws: WebSocket, code: Int, reason: String): CompletionStage[?] =
+      events.put((code, reason))
+      null
+    override def onError(ws: WebSocket, error: Throwable): Unit = events.put(error)
+    def next(): Any = events.poll(10, TimeUnit.SECONDS)
+
+  def wsConnect(port: Int): (WebSocket, WsListener) =
+    val l = WsListener()
+    val ws = client.newWebSocketBuilder().buildAsync(URI.create(s"ws://127.0.0.1:$port/"), l).get(10, TimeUnit.SECONDS)
+    (ws, l)
+
+  /** A websocket endpoint; `f` runs in the handler, its result is recorded. */
+  class WsEndpoint(f: WsConnection => Any):
+    val results = new LinkedBlockingQueue[Any]
+    val handler: Request => RawResponse = _ =>
+      WsResponse: conn =>
+        try results.put(f(conn))
+        catch case e: Throwable =>
+          results.put(e)
+          throw e
+    def result(): Any = results.poll(10, TimeUnit.SECONDS)
 
   val tests = Tests:
 
@@ -80,3 +118,73 @@ object HttpdTransportTest extends TestSuite:
     test("cookie format"):
       val c = Cookie("a", "b", domain = "x.com", expires = java.time.Instant.ofEpochSecond(0), secure = true, sameSite = null)
       assert(Cookie.toHeaderValue(c) == "a=b; Domain=x.com; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure")
+
+    test("websocket"):
+      test("echo"):
+        val e = WsEndpoint: conn =>
+          var status: Ws.CloseStatus | Null = null
+          while status == null do
+            conn.receive() match
+              case m: Ws.Data => conn.send(m)
+              case Ws.Closed(s) => status = s
+          status
+        withTransport(e.handler): port =>
+          val (ws, l) = wsConnect(port)
+          ws.sendText("hello", true).get()
+          assert(l.next() == "hello")
+          ws.sendBinary(ByteBuffer.wrap(Array[Byte](1, 2)), true).get()
+          assert(l.next() == Seq[Byte](1, 2))
+          ws.sendClose(1000, "bye").get()
+          assert(l.next() == (1000, ""))
+          assert(e.result() == Ws.CloseStatus(1000, "bye"))
+
+      test("queued messages are sent before the close"):
+        val e = WsEndpoint: conn =>
+          for i <- 1 to 50 do conn.send(Ws.Text(s"m$i"))
+          conn.close(4000, "done")
+          assertThrows[Ws.ConnectionClosedException](conn.send(Ws.Text("late")))
+          conn.awaitClose()
+        withTransport(e.handler): port =>
+          val (ws, l) = wsConnect(port)
+          for i <- 1 to 50 do assert(l.next() == s"m$i")
+          assert(l.next() == (4000, "done"))
+          // the JDK client answers, echoing the code
+          assert(e.result() == Ws.CloseStatus(4000, ""))
+
+      test("handler returns or throws"):
+        withTransport(WsEndpoint(conn => conn.send(Ws.Text("hi"))).handler): port =>
+          val (_, l) = wsConnect(port)
+          assert(l.next() == "hi")
+          assert(l.next() == (1000, ""))
+        withTransport(WsEndpoint(_ => throw RuntimeException("boom")).handler): port =>
+          val (_, l) = wsConnect(port)
+          assert(l.next() == (1011, ""))
+
+      test("abort"):
+        val e = WsEndpoint: conn =>
+          assert(conn.awaitClose(50.millis).isEmpty)
+          conn.abort()
+          (conn.receive(), conn.awaitClose())
+        withTransport(e.handler): port =>
+          wsConnect(port)
+          val r = e.result().asInstanceOf[(Ws.Event, Ws.CloseStatus)]
+          assert(r._1 == Ws.Closed(Ws.CloseStatus(1006, "aborted")))
+          assert(r._2.code == 1006)
+
+      test("not a websocket request"):
+        withTransport(WsEndpoint(_ => ()).handler): port =>
+          assert(send(port, "/").statusCode == 400)
+
+      test("server stop closes with going away"):
+        val e = WsEndpoint: conn =>
+          conn.send(Ws.Text("ready"))
+          conn.receive()
+        val t = HttpdTransport.init(Seq(Listener.Http("127.0.0.1", 0)), e.handler)
+        t.start()
+        val port = t.getListeners.head.asInstanceOf[Listener.Http].port
+        val (_, l) = wsConnect(port)
+        assert(l.next() == "ready")
+        t.stop()
+        assert(l.next() == (1001, ""))
+        assert(e.result() == Ws.Closed(Ws.CloseStatus(1001, "")))
+        t.awaitTermination()
