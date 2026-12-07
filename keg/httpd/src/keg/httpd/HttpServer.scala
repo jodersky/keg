@@ -218,7 +218,7 @@ class HttpServer(
     *
     * Stops accepting connections and closes idle ones. Requests in progress
     * are allowed to finish, after which their connections are closed. Open
-    * websockets are notified of the shutdown.
+    * tunnels are notified of the shutdown, see [[Tunnel.onShutdown]].
     *
     * Returns immediately. Use [[awaitTermination]] to wait, and [[kill]] to
     * force a stop.
@@ -227,7 +227,7 @@ class HttpServer(
     stopping = true
     closeListeners()
     acceptThreads.foreach(_.interrupt()) // if waiting for a permit
-    connections.forEach(_.closeIfIdle())
+    connections.forEach(_.shutdown())
     started = true
     if live.get() == 0 then // nothing was running (or no listeners)
       watchdog.stop()

@@ -38,6 +38,12 @@ trait Request:
 
   def headers(): Headers
 
+  /** The protocol the client asks to switch to, if it does: the `upgrade`
+    * header of an HTTP/1.1 request whose `connection` header includes
+    * `upgrade`, e.g. "websocket". See [[Response.tunnel]].
+    */
+  def upgradeProtocol(): Option[String]
+
   /** The client's address: a `java.net.InetSocketAddress` for TCP listeners,
     * a `java.net.UnixDomainSocketAddress` (usually without a path) for Unix
     * domain socket listeners.
@@ -141,7 +147,7 @@ class MalformedRequestException(message: String)
   *
   * ```
   * open --body()--> streaming --close()--> [sent]
-  *   \--websocket()--> [websocket]
+  *   \--tunnel()--> [tunnel]
   * ```
   *
   * In the open state, the status, headers and other metadata may be set.
@@ -247,56 +253,58 @@ trait Response:
     */
   def trailer(name: String, value: String): Unit
 
-  // TODO(design): replace websocket() with a protocol-agnostic tunnel, and
-  // build websockets on top of it (in a utility layer). This also enables
-  // proxying upgraded connections and CONNECT. Sketch, to fit HTTP/1.1 and
-  // HTTP/2 (RFC 8441 extended CONNECT) alike:
-  //
-  //   Request.upgradeProtocol(): Option[String]
-  //     the `Upgrade` header (HTTP/1.1) or `:protocol` (HTTP/2)
-  //   Response.tunnel(): Tunnel
-  //     accepts the upgrade or CONNECT; the server picks the status (101 for
-  //     an HTTP/1.1 upgrade, 200 for CONNECT) and sends the headers set so far
-  //   trait Tunnel:
-  //     in, out                  blocking byte streams; closing `out` ends our
-  //                              side (half-close / END_STREAM)
-  //     readTimeout(d)           per tunnel; SO_TIMEOUT in HTTP/1.1, a server
-  //                              deadline per stream in HTTP/2
-  //     writeTimeout(d)          as for responses
-  //     onShutdown(f)            called once on graceful stop (on the stopping
-  //                              thread), or right away if stopping already;
-  //                              lets the layer above close properly (e.g.
-  //                              websocket close 1001) before kill()
-  //
-  // The tunnel ends when the handler returns: the connection is closed in
-  // HTTP/1.1, the stream reset (if still open) in HTTP/2. In HTTP/2 there's no
-  // Sec-WebSocket-Key/Accept, so the websocket layer picks the handshake from
-  // the request's version.
-
-  /** Treat the connection as a websocket.
+  /** Accept a protocol upgrade or a CONNECT request, and turn the
+    * connection into a bidirectional byte stream.
     *
-    * As with other headers, the application is responsible for sending the
-    * corresponding upgrade headers.
+    * The server picks the status: `101 Switching Protocols` (with
+    * `connection: upgrade` and the requested `upgrade` header) for an upgrade
+    * (see [[Request.upgradeProtocol]]), `200` for CONNECT. Headers set so far
+    * are sent too, e.g. `sec-websocket-accept`; any status set is ignored.
+    * The head is sent right away.
     *
-    * This call blocks for the lifetime of the websocket session: it commits
-    * the response, runs `handler`, and returns once the session has ended. The websocket is closed as soon as `handler` returns.
+    * The tunnel lasts until the handler returns, after which the connection
+    * is closed. Protocols such as websockets are built on top of it.
     *
-    * Control frames (ping/pong, close) are handled by the server. Incoming
-    * messages are buffered in a bounded queue and consumed by
-    * `WsConnection.receive()`, which is also notified on server shutdown.
-    *
-    * @throws IllegalStateException if a body has already been sent
+    * @throws IllegalStateException if not open, if the request is neither an
+    *   upgrade nor CONNECT, or if the request has a body that hasn't been
+    *   read to the end
     */
-  def websocket(handler: WsConnection => Unit, options: WsOptions): Unit
+  def tunnel(): Tunnel
 
-trait WsConnection:
-  def send() = ???
-  def receive() = ???
-  def abort() = ???
-  def awaitClose() = ???
+/** A bidirectional byte stream over a connection, see [[Response.tunnel]].
+  *
+  * `in` and `out` may be used from different threads, but each one from one
+  * thread at a time.
+  */
+trait Tunnel:
 
-case class WsOptions(
-  closeTimeout: FiniteDuration = 10.seconds,
-  keepaliveInterval: FiniteDuration = 30.seconds,
-  keepaliveTimeout: FiniteDuration = 75.seconds
-)
+  /** Bytes from the client. Returns EOF when the client ends its side. */
+  def in: java.io.InputStream
+
+  /** Bytes to the client. Buffered: call `flush()` to send. Closing it ends
+    * our side (half-close); the client can still send.
+    */
+  def out: java.io.OutputStream
+
+  /** Bound each read from `in` by a timeout: a read that waits longer throws
+    * a `java.net.SocketTimeoutException`, and the tunnel can't be read
+    * anymore. Defaults to the server's idle timeout. Use Duration.Inf for no
+    * timeout.
+    */
+  def readTimeout(timeout: Duration): Unit
+
+  /** Bound each write (or flush) to `out` by a timeout. A write that takes
+    * longer throws a `java.net.SocketTimeoutException`, and the connection is
+    * closed. Defaults to the server's write timeout. Use Duration.Inf for no
+    * timeout.
+    */
+  def writeTimeout(timeout: Duration): Unit
+
+  /** Call `f` once when the server stops gracefully, or right away if it is
+    * stopping already. Lets the protocol on top end properly (e.g. a
+    * websocket close) before the server is killed.
+    *
+    * `f` runs on the thread that stops the server (or calls this method), so
+    * it must not block for long. Exceptions it throws are logged.
+    */
+  def onShutdown(f: () => Unit): Unit

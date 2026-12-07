@@ -15,6 +15,7 @@ import scala.util.control.NonFatal
   *   - writing the response: chosen by the handler, see
   *     [[Response.writeTimeout]]
   *   - discarding an unread body: `drainTimeout`
+  *   - tunnels: per read and write, see [[Tunnel]]
   */
 private[httpd] final class Connection(
   channel: SocketChannel,
@@ -35,14 +36,31 @@ private[httpd] final class Connection(
   private val headerTimeoutNanos = config.headerTimeout.toNanos
   private val idleTimeoutMillis = math.min(config.idleTimeout.toMillis, Int.MaxValue).toInt
 
-  /** Close the connection if it is waiting for a request. Returns whether it
-    * was idle.
+  // shutdown hooks of a tunnel, see Tunnel.onShutdown
+  private var hooks = List.empty[() => Unit]
+  private var shutDown = false
+
+  /** Called when the server stops gracefully: close the connection if it is
+    * waiting for a request, and run the shutdown hooks of a tunnel.
     */
-  def closeIfIdle(): Boolean =
-    if idle then
-      close()
-      true
-    else false
+  def shutdown(): Unit =
+    if idle then close()
+    val hs = synchronized:
+      shutDown = true
+      val hs = hooks
+      hooks = Nil
+      hs
+    hs.reverse.foreach(runHook)
+
+  private def register(f: () => Unit): Unit =
+    val now = synchronized:
+      if !shutDown && !stopping() then hooks ::= f
+      shutDown || stopping()
+    if now then runHook(f)
+
+  private def runHook(f: () => Unit): Unit =
+    try f()
+    catch case NonFatal(e) => log.log(Level.ERROR, "error in a tunnel's shutdown hook", e)
 
   /** Close the connection and interrupt its thread. */
   def kill(): Unit =
@@ -128,6 +146,22 @@ private[httpd] final class Connection(
     parser: HeadParser,
     remote: SocketAddress
   ): Boolean =
+    var req: ServerRequest | Null = null
+    val tunnels = new ServerResponse.TunnelSupport:
+      def isConnect = head.method == "CONNECT"
+      def upgrade = head.upgrade
+      def requestConsumed = req.nn.bodyConsumed
+      def open() = ServerTunnel(
+        in,
+        out,
+        writeGuard,
+        config.idleTimeout,
+        config.writeTimeout,
+        () =>
+          try channel.shutdownOutput()
+          catch case _: IOException => (),
+        register
+      )
     val res = ServerResponse(
       out,
       writeGuard,
@@ -136,9 +170,10 @@ private[httpd] final class Connection(
       requestKeepAlive = head.keepAlive,
       defaultWriteTimeout = config.writeTimeout,
       defaultMinWriteRate = config.minWriteRate,
-      closing = stopping
+      closing = stopping,
+      tunnels = tunnels
     )
-    val req = ServerRequest(
+    req = ServerRequest(
       head,
       in,
       parser,
@@ -170,7 +205,7 @@ private[httpd] final class Connection(
         Level.ERROR,
         s"handler for ${head.method} ${head.target} returned without closing the response body"
       )
-    res.finish() && req.finish(config.maxDrainSize, System.nanoTime() + config.drainTimeout.toNanos)
+    res.finish() && req.nn.finish(config.maxDrainSize, System.nanoTime() + config.drainTimeout.toNanos)
 
 private[httpd] object Connection:
   val log: System.Logger = System.getLogger("keg.httpd")

@@ -29,6 +29,7 @@ private[httpd] final class ServerRequest(
   def target(): String = head.target
   def version(): String = head.version
   def headers(): Headers = head.headers
+  def upgradeProtocol(): Option[String] = Option(head.upgrade)
   def remoteAddress(): SocketAddress = remote
   def tlsSession(): Option[SSLSession] = tls
 
@@ -67,6 +68,11 @@ private[httpd] final class ServerRequest(
     val s = openStream(max)
     stream = s
     s
+
+  /** Whether the request body (if any) has been read to the end. */
+  def bodyConsumed: Boolean = stream match
+    case null => head.framing == Framing.Length(0)
+    case s: BodyInputStream => s.complete
 
   def trailers(): Headers =
     val s = stream

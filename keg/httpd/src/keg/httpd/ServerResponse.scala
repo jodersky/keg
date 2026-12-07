@@ -23,6 +23,8 @@ import scala.concurrent.duration.*
   * @param requestKeepAlive whether the client allows reusing the connection
   * @param closing whether the server is shutting down, in which case the
   *   connection is not reused
+  * @param tunnels what [[tunnel]] needs from the connection; null if tunnels
+  *   aren't possible
   */
 private[httpd] final class ServerResponse(
   out: ConnectionOutput,
@@ -32,7 +34,8 @@ private[httpd] final class ServerResponse(
   requestKeepAlive: Boolean,
   defaultWriteTimeout: Duration,
   defaultMinWriteRate: DataRate = DataRate.Off,
-  closing: () => Boolean = () => false
+  closing: () => Boolean = () => false,
+  tunnels: ServerResponse.TunnelSupport | Null = null
 ) extends Response:
   import ServerResponse.*
 
@@ -124,8 +127,23 @@ private[httpd] final class ServerResponse(
       case t: Headers.Builder => t
     t.add(n, v)
 
-  def websocket(handler: WsConnection => Unit, options: WsOptions): Unit =
-    throw new UnsupportedOperationException("websockets are not implemented yet")
+  def tunnel(): Tunnel =
+    checkOpen()
+    val t = tunnels
+    if t == null || (!t.isConnect && t.upgrade == null) then
+      throw new IllegalStateException("not an upgrade or CONNECT request")
+    if !t.requestConsumed then
+      throw new IllegalStateException("the request body must be read to the end first")
+    statusCode = if t.isConnect then 200 else 101
+    reason = ""
+    state = State.Tunnel
+    commit(Framing.Tunnel)
+    try out.flush()
+    catch
+      case e: IOException =>
+        state = State.Broken
+        throw e
+    t.open()
 
   // --- server API ----------------------------------------------------------
 
@@ -136,14 +154,17 @@ private[httpd] final class ServerResponse(
     */
   def finish(): Boolean =
     if state == State.Done then _keepAlive
+    else if state == State.Tunnel then false
     else
       // The application didn't complete the response. If nothing was sent
       // yet, it can still be replaced by an error.
       if !headSent then sendError(500)
       false
 
-  /** Whether the application completed the response (closed the body). */
-  def complete: Boolean = state == State.Done
+  /** Whether the application completed the response (closed the body, or
+    * used a tunnel).
+    */
+  def complete: Boolean = state == State.Done || state == State.Tunnel
 
   /** Send `100 Continue`, unless the head has already been sent. */
   def sendContinue(): Unit =
@@ -188,7 +209,7 @@ private[httpd] final class ServerResponse(
   private def commit(f: Framing): Unit =
     framing = f
     _keepAlive = requestKeepAlive && !closeRequested && f != Framing.CloseDelimited &&
-      !closing()
+      f != Framing.Tunnel && !closing()
     applyLimits()
 
     val sb = new java.lang.StringBuilder(256)
@@ -209,7 +230,12 @@ private[httpd] final class ServerResponse(
       case Framing.Chunked =>
         sb.append("transfer-encoding: chunked\r\n")
       case Framing.CloseDelimited =>
-    if http11 && !_keepAlive then sb.append("connection: close\r\n")
+      case Framing.Tunnel =>
+    if f == Framing.Tunnel then
+      // RFC 9110 §7.8; nothing for CONNECT (§9.3.6: no framing headers)
+      if statusCode == 101 then
+        sb.append("connection: upgrade\r\nupgrade: ").append(tunnels.nn.upgrade).append("\r\n")
+    else if http11 && !_keepAlive then sb.append("connection: close\r\n")
     else if !http11 && _keepAlive then sb.append("connection: keep-alive\r\n")
     sb.append("\r\n")
 
@@ -403,10 +429,20 @@ private[httpd] final class ServerResponse(
 private[httpd] object ServerResponse:
 
   enum State:
-    case Open, Streaming, Done, Broken
+    case Open, Streaming, Done, Broken, Tunnel
 
   enum Framing:
-    case Fixed, Chunked, CloseDelimited
+    case Fixed, Chunked, CloseDelimited, Tunnel
+
+  /** What a response needs from its connection to open a tunnel. */
+  trait TunnelSupport:
+    def isConnect: Boolean
+    /** The requested upgrade, or null. */
+    def upgrade: String | Null
+    /** Whether the request body has been read to the end. */
+    def requestConsumed: Boolean
+    /** Called once the head has been sent. */
+    def open(): Tunnel
 
   private val Reserved = Set("content-length", "transfer-encoding", "connection")
 

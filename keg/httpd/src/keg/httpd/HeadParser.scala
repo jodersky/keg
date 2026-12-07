@@ -20,7 +20,9 @@ private[httpd] final case class RequestHead(
   /** Whether the client allows the connection to be reused. */
   keepAlive: Boolean,
   /** Whether the client sent `Expect: 100-continue`. */
-  expectContinue: Boolean
+  expectContinue: Boolean,
+  /** The requested protocol upgrade (HTTP/1.1 only), or null. */
+  upgrade: String | Null = null
 )
 
 /** The request is invalid and must be answered with `status`, after which
@@ -230,6 +232,8 @@ private[httpd] final class HeadParser(
     var keepAlive = false
     var hostCount = 0
     var expectContinue = false
+    var connectionUpgrade = false
+    var upgrade: String | Null = null
 
     var i = 0
     while i < headers.size do
@@ -245,6 +249,10 @@ private[httpd] final class HeadParser(
           foreachListElement(value): option =>
             if option.equalsIgnoreCase("close") then close = true
             else if option.equalsIgnoreCase("keep-alive") then keepAlive = true
+            else if option.equalsIgnoreCase("upgrade") then connectionUpgrade = true
+        case "upgrade" =>
+          // a list: several lines are the same as one, joined with commas
+          upgrade = if upgrade == null then value else s"$upgrade, $value"
         case "host" =>
           hostCount += 1
         case "expect" if http11 =>
@@ -282,7 +290,9 @@ private[httpd] final class HeadParser(
       headers,
       framing,
       keepAlive = if http11 then !close else keepAlive && !close,
-      expectContinue
+      expectContinue,
+      // RFC 9110 §7.8: ignored in HTTP/1.0, and without `connection: upgrade`
+      upgrade = if http11 && connectionUpgrade && upgrade != null && upgrade.nonEmpty then upgrade else null
     )
 
   private def parseContentLength(value: String): Long =

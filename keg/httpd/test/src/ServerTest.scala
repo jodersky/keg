@@ -438,3 +438,109 @@ object ServerTest extends TestSuite:
         r match
           case e: SocketTimeoutException => assert(e.getMessage.contains("write rate below"))
           case other => assert(other == "a timeout")
+
+    test("tunnel"):
+      /** Echo everything the client sends, until it ends its side. */
+      val echoTunnel: (Request, Response) => Unit = (req, res) =>
+        res.header("x-protocol", req.upgradeProtocol().getOrElse("none"))
+        val t = res.tunnel()
+        val buf = new Array[Byte](1024)
+        var n = t.in.read(buf)
+        while n != -1 do
+          t.out.write(buf, 0, n)
+          t.out.flush()
+          n = t.in.read(buf)
+        t.out.close()
+
+      def readN(c: Client, n: Int) = new String(c.in.readNBytes(n), ISO_8859_1)
+
+      test("upgrade"):
+        withServer(echoTunnel): server =>
+          val c = Client(server.port)
+          // data right after the request must not be lost
+          c.send("GET / HTTP/1.1\r\nhost: x\r\nconnection: Upgrade\r\nupgrade: echo\r\n\r\nhello")
+          val (status, headers, _) = c.readResponse()
+          assert(status == "HTTP/1.1 101 Switching Protocols")
+          assert(headers == Map("x-protocol" -> "echo", "connection" -> "upgrade", "upgrade" -> "echo"))
+          assert(readN(c, 5) == "hello")
+          c.send("world")
+          assert(readN(c, 5) == "world")
+          c.socket.shutdownOutput()
+          assert(c.closed)
+
+      test("connect"):
+        withServer(echoTunnel): server =>
+          val c = Client(server.port)
+          c.send("CONNECT example.com:443 HTTP/1.1\r\nhost: example.com:443\r\n\r\n")
+          val (status, headers, _) = c.readResponse()
+          assert(status == "HTTP/1.1 200 OK")
+          assert(headers == Map("x-protocol" -> "none")) // no framing headers
+          c.send("ping")
+          assert(readN(c, 4) == "ping")
+
+      test("upgrade ignored without connection: upgrade, or in HTTP/1.0"):
+        val handler: (Request, Response) => Unit = (req, res) =>
+          res.header("x-protocol", req.upgradeProtocol().getOrElse("none"))
+          res.contentLength(0)
+          res.body().close()
+        withServer(handler): server =>
+          val c = Client(server.port)
+          c.send("GET / HTTP/1.1\r\nhost: x\r\nupgrade: echo\r\n\r\n")
+          assert(c.readResponse()._2("x-protocol") == "none")
+          c.send("GET / HTTP/1.0\r\nconnection: upgrade, keep-alive\r\nupgrade: echo\r\n\r\n")
+          assert(c.readResponse()._2("x-protocol") == "none")
+
+      test("refused"):
+        val result = new java.util.concurrent.LinkedBlockingQueue[Throwable]
+        val handler: (Request, Response) => Unit = (_, res) =>
+          try res.tunnel()
+          catch case e: Throwable =>
+            result.put(e)
+            throw e
+        withServer(handler): server =>
+          val c = Client(server.port)
+          c.send("GET / HTTP/1.1\r\nhost: x\r\n\r\n")
+          assert(c.readResponse()._1 == "HTTP/1.1 500 Internal Server Error")
+          assert(result.take().getMessage.contains("not an upgrade"))
+          val d = Client(server.port)
+          d.send("POST / HTTP/1.1\r\nhost: x\r\nconnection: upgrade\r\nupgrade: echo\r\ncontent-length: 3\r\n\r\nabc")
+          assert(d.readResponse()._1 == "HTTP/1.1 500 Internal Server Error")
+          assert(result.take().getMessage.contains("body"))
+
+      test("read timeout"):
+        val result = new java.util.concurrent.CompletableFuture[Throwable]
+        val handler: (Request, Response) => Unit = (_, res) =>
+          val t = res.tunnel()
+          t.readTimeout(100.millis)
+          try t.in.read()
+          catch case e: Throwable => result.complete(e)
+        withServer(handler): server =>
+          val c = Client(server.port)
+          c.send("GET / HTTP/1.1\r\nhost: x\r\nconnection: upgrade\r\nupgrade: echo\r\n\r\n")
+          assert(c.readResponse()._1 == "HTTP/1.1 101 Switching Protocols")
+          val e = result.get(5, java.util.concurrent.TimeUnit.SECONDS)
+          assert(e.isInstanceOf[SocketTimeoutException])
+          assert(c.closed)
+
+      test("shutdown hooks"):
+        val opened = CountDownLatch(1)
+        val handler: (Request, Response) => Unit = (_, res) =>
+          val t = res.tunnel()
+          t.readTimeout(Duration.Inf)
+          // a protocol on top ends its session on shutdown
+          t.onShutdown: () =>
+            t.out.write("bye".getBytes(ISO_8859_1))
+            t.out.close()
+          opened.countDown()
+          while t.in.read() != -1 do ()
+        val server = HttpServer(handler, Seq(Listener.Tcp("127.0.0.1", 0)))
+        server.start()
+        val c = Client(server.port)
+        c.send("GET / HTTP/1.1\r\nhost: x\r\nconnection: upgrade\r\nupgrade: echo\r\n\r\n")
+        assert(c.readResponse()._1 == "HTTP/1.1 101 Switching Protocols")
+        opened.await()
+        server.stop()
+        assert(readN(c, 3) == "bye")
+        assert(!server.awaitTermination(100.millis)) // the handler is still reading
+        c.socket.shutdownOutput()
+        assert(server.awaitTermination(5.seconds))
