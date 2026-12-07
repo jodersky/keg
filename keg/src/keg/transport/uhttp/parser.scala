@@ -169,26 +169,3 @@ def parse(
   // at this point the request line, headers and empty line have been read,
   // the body (if any) is the remainder of the stream
   ParseResult.Ok(RequestHead(method, uri, headers))
-
-def parseCookieHeaders(cookies: collection.Seq[String]): Map[String, keg.model.Cookie] =
-  val result = scala.collection.mutable.Map[String, keg.model.Cookie]()
-
-  // The request Cookie header is a flat list of name=value pairs separated by
-  // semicolons (RFC 6265 §5.4). There are no attributes — those only appear in
-  // Set-Cookie response headers.
-  for rawCookie <- cookies do
-    val pairs = rawCookie.split(";").nn.map(_.nn.trim.nn)
-    for nameValue <- pairs do
-      val eqIdx = nameValue.indexOf('=')
-      val (name, value) =
-        if eqIdx < 0 then (nameValue, "")
-        else (nameValue.substring(0, eqIdx).trim.nn, nameValue.substring(eqIdx + 1).trim.nn)
-
-      if name.nonEmpty then
-        result(name) = keg.model.Cookie(
-          name  = name,
-          value = value,
-        )
-
-  result.toMap
-

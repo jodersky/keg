@@ -193,7 +193,7 @@ class UhttpServer(
           headers = keg.util.MultiDict(head.headers),
           pathParams = Map.empty,
           remainingPathSegments = IndexedSeq.empty,
-          cookies = head.headers.get("cookie").map(cs => parseCookieHeaders(cs)).getOrElse(Map.empty),
+          cookies = keg.model.Cookie.fromHeaderValue(head.headers.getOrElse("cookie", Nil).toSeq).map(c => c.name -> c).toMap,
           session = Map.empty,
           flash = Map.empty,
           getBody = () => bodyStream,
@@ -238,16 +238,7 @@ class UhttpServer(
           responseHead.append(key).append(": ").append(value).append("\r\n")
 
         for cookie <- response.cookies do
-          responseHead.append("Set-Cookie: ").append(cookie.name).append('=').append(cookie.value)
-          if cookie.path != null then responseHead.append("; Path=").append(cookie.path)
-          if cookie.domain != null then responseHead.append("; Domain=").append(cookie.domain)
-          if cookie.maxAge != null then responseHead.append("; Max-Age=").append(cookie.maxAge)
-          if cookie.expires != null then
-            val fmt = java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME
-            responseHead.append("; Expires=").append(fmt.format(cookie.expires.atZone(java.time.ZoneOffset.UTC)))
-          if cookie.httpOnly then responseHead.append("; HttpOnly")
-          if cookie.secure then responseHead.append("; Secure")
-          if cookie.sameSite != null then responseHead.append("; SameSite=").append(cookie.sameSite)
+          responseHead.append("Set-Cookie: ").append(keg.model.Cookie.toHeaderValue(cookie))
           responseHead.append("\r\n")
 
         response.data.contentLength match
