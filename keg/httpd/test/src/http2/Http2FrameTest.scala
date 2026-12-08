@@ -1,6 +1,6 @@
-package keg.httpd.http2
+package keg.httpd
+package http2
 
-import keg.httpd.*
 import keg.httpd.ServerTest.{echo, port, withServer}
 import utest.*
 import java.io.{DataInputStream, EOFException, OutputStream}

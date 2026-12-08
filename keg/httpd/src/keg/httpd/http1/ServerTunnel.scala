@@ -1,7 +1,9 @@
 package keg.httpd
+package http1
 
 import java.io.{IOException, InputStream, OutputStream}
 import scala.concurrent.duration.*
+import keg.httpd.io.{BufferedInput, ConnectionOutput, IoGuard}
 
 /** The server's implementation of [[Tunnel]], over an HTTP/1.1 connection.
   *

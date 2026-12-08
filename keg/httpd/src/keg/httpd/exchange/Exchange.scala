@@ -1,7 +1,12 @@
 package keg.httpd
+package exchange
 
+import java.io.IOException
+import java.lang.System.Logger.Level
+import java.net.SocketTimeoutException
 import java.nio.channels.FileChannel
 import scala.concurrent.duration.Duration
+import scala.util.control.NonFatal
 
 // How a protocol (HTTP/1.1, HTTP/2) plugs into the protocol-independent
 // exchange, [[ServerRequest]] and [[ServerResponse]]. Those check what the
@@ -94,3 +99,39 @@ private[httpd] trait RequestSource:
     * @return whether the connection can be reused
     */
   def finish(stream: BodyInputStream | Null, maxDrain: Long, deadline: Long): Boolean
+
+private[httpd] object Exchange:
+
+  /** Run the handler for one exchange. If it fails, answer with an error if
+    * the response can still be replaced; otherwise, complain if it left the
+    * response incomplete.
+    *
+    * @return whether the handler returned normally
+    */
+  def run(
+    handler: (Request, Response) => Unit,
+    req: ServerRequest,
+    res: ServerResponse,
+    method: String,
+    target: String
+  ): Boolean =
+    try handler(req, res)
+    catch
+      case e: StreamResetException =>
+        log.log(Level.DEBUG, s"$method $target: ${e.getMessage}")
+        return false
+      case NonFatal(e) =>
+        val status = e match
+          case _: PayloadTooLargeException => 413
+          case _: MalformedRequestException => 400
+          case _: SocketTimeoutException => 408 // (write timeouts have closed the socket)
+          case _ =>
+            log.log(Level.ERROR, s"error handling $method $target", e)
+            500
+        if !res.headSent then
+          try res.sendError(status)
+          catch case _: IOException => ()
+        return false
+    if !res.complete then
+      log.log(Level.ERROR, s"handler for $method $target returned without closing the response body")
+    true

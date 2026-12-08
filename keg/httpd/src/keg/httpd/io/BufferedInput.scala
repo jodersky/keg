@@ -1,4 +1,5 @@
 package keg.httpd
+package io
 
 /** A buffered reader over a connection's input.
   *

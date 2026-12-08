@@ -1,5 +1,7 @@
 package keg.httpd
 
+import keg.httpd.http1.{ChunkedInputStream, HeadParserTest, ResponseTest, ServerTunnel}
+import keg.httpd.io.*
 import utest.*
 import java.io.{InputStream, OutputStream}
 import java.net.{Socket, SocketTimeoutException, URI, UnixDomainSocketAddress}

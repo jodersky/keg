@@ -1,10 +1,15 @@
 package keg.httpd
+package http1
 
 import java.io.EOFException
+import java.net.SocketAddress
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets.ISO_8859_1
+import javax.net.ssl.SSLSession
 import scala.concurrent.duration.*
+import keg.httpd.exchange.*
+import keg.httpd.io.{BufferedInput, ConnectionOutput, IoGuard}
 
 /** The HTTP/1.x side of a response.
   *
@@ -213,6 +218,28 @@ private[httpd] final class Http1Sink(
         sb.append("\r\n").toString.getBytes(ISO_8859_1)
 
 private[httpd] object Http1Sink:
+
+  /** An HTTP/1.x response. */
+  def response(
+    out: ConnectionOutput,
+    guard: IoGuard,
+    isHead: Boolean,
+    http11: Boolean,
+    requestKeepAlive: Boolean,
+    defaultWriteTimeout: Duration,
+    defaultMinWriteRate: DataRate = DataRate.Off,
+    closing: () => Boolean = () => false,
+    tunnels: ServerResponse.TunnelSupport | Null = null
+  ): ServerResponse =
+    new ServerResponse(
+      Http1Sink(out, http11, requestKeepAlive, closing),
+      guard,
+      isHead,
+      defaultWriteTimeout,
+      defaultMinWriteRate,
+      tunnels
+    )
+
   enum Framing:
     case Fixed, Chunked, CloseDelimited, Tunnel
 
@@ -263,3 +290,32 @@ private[httpd] final class Http1Source(head: RequestHead, in: BufferedInput, fie
     in.setDeadline(deadline)
     in.setMinRate(DataRate.Off) // bounded by the deadline
     s.drain(maxDrain)
+
+private[httpd] object Http1Source:
+
+  /** An HTTP/1.x request. */
+  def request(
+    head: RequestHead,
+    in: BufferedInput,
+    fieldParser: HeadParser,
+    defaultMaxBodySize: Long,
+    defaultBodyTimeout: Duration,
+    defaultMinBodyRate: DataRate,
+    remote: SocketAddress,
+    tls: Option[SSLSession],
+    sendContinue: () => Unit
+  ): ServerRequest =
+    new ServerRequest(
+      head.method,
+      head.target,
+      head.version,
+      head.headers,
+      head.upgrade,
+      Http1Source(head, in, fieldParser),
+      defaultMaxBodySize,
+      defaultBodyTimeout,
+      defaultMinBodyRate,
+      remote,
+      tls,
+      sendContinue
+    )

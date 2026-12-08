@@ -1,4 +1,5 @@
 package keg.httpd
+package io
 
 import java.io.EOFException
 import java.nio.ByteBuffer

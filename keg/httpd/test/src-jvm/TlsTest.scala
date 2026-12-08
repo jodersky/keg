@@ -1,5 +1,6 @@
 package keg.httpd
 
+import keg.httpd.io.*
 import keg.httpd.ServerTest.{echo, RawClient}
 import keg.httpd.websocket.{WebSocket, WsMessage}
 import keg.httpd.websocket.WebSocketTest.Recording

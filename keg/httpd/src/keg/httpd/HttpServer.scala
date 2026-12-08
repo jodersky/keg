@@ -1,5 +1,7 @@
 package keg.httpd
 
+import keg.httpd.io.{ListeningSocket, Platform, Watchdog}
+import keg.httpd.transport.Connection
 import java.io.IOException
 import java.net.{BindException, SocketAddress}
 import java.nio.file.{Files, LinkOption, Path}
@@ -284,7 +286,7 @@ class HttpServer(
             case e: IOException =>
               permits.release()
               if !stopping then
-                Connection.log.log(System.Logger.Level.WARNING, "error accepting connection", e)
+                log.log(System.Logger.Level.WARNING, "error accepting connection", e)
                 Thread.sleep(10) // e.g. out of file descriptors; don't spin
               null
         if socket != null then

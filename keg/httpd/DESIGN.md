@@ -59,11 +59,13 @@ and the handshake in `accept` change; the session runs on the tunnel as is.
 Most of `ServerRequest`/`ServerResponse` is protocol-independent. Layers:
 
 ```
-api        model.scala: Request, Response, Tunnel, BodyOutputStream   (shared, as today)
-exchange   request/response semantics                                 (shared, extracted)
-protocol   http1: HeadParser, chunked codecs, H1Connection
-           http2: frames, HPACK, flow control, H2Connection
-transport  listeners, accept loop, TLS/ALPN, protocol detection, permits, stop/kill
+api        keg.httpd: Request, Response, Tunnel, HttpServer, ServerConfig, Headers
+exchange   keg.httpd.exchange: request/response semantics, shared by the protocols
+protocol   keg.httpd.http1: HeadParser, body codecs, Http1Connection
+           keg.httpd.http2: frames, HPACK, flow control, Http2Connection
+transport  keg.httpd.transport: TLS/ALPN, protocol detection, stop/kill per
+           connection (the accept loop and permits are in HttpServer)
+io         keg.httpd.io: sockets, Platform, buffered input and output, IoGuard
 ```
 
 The exchange layer holds:

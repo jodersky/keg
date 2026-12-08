@@ -1,6 +1,7 @@
 package keg.httpd.websocket
 
-import keg.httpd.{Platform, Tunnel}
+import keg.httpd.Tunnel
+import keg.httpd.io.Platform
 import java.io.{ByteArrayOutputStream, EOFException, IOException, InputStream}
 import java.nio.ByteBuffer
 import java.nio.charset.{CharacterCodingException, CodingErrorAction}

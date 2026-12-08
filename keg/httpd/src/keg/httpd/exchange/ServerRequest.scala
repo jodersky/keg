@@ -1,4 +1,5 @@
 package keg.httpd
+package exchange
 
 import java.net.SocketAddress
 import javax.net.ssl.SSLSession
@@ -94,32 +95,3 @@ private[httpd] final class ServerRequest(
     protected def readBody(buf: Array[Byte], off: Int, len: Int) =
       throw new IllegalStateException("unreachable")
     override def broken = true
-
-private[httpd] object ServerRequest:
-
-  /** An HTTP/1.x request, see [[Http1Source]]. */
-  def apply(
-    head: RequestHead,
-    in: BufferedInput,
-    fieldParser: HeadParser,
-    defaultMaxBodySize: Long,
-    defaultBodyTimeout: Duration,
-    defaultMinBodyRate: DataRate,
-    remote: SocketAddress,
-    tls: Option[SSLSession],
-    sendContinue: () => Unit
-  ): ServerRequest =
-    new ServerRequest(
-      head.method,
-      head.target,
-      head.version,
-      head.headers,
-      head.upgrade,
-      Http1Source(head, in, fieldParser),
-      defaultMaxBodySize,
-      defaultBodyTimeout,
-      defaultMinBodyRate,
-      remote,
-      tls,
-      sendContinue
-    )

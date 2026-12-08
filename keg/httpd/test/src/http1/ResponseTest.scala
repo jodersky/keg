@@ -1,4 +1,8 @@
 package keg.httpd
+package http1
+
+import keg.httpd.exchange.*
+import keg.httpd.io.*
 
 import utest.*
 import java.io.{ByteArrayInputStream, ByteArrayOutputStream, EOFException, IOException}
@@ -57,7 +61,7 @@ object ResponseTest extends TestSuite:
     val sink = Sink()
     val bytes = sink.bytes
     val guard = IoGuard.unchecked("write")
-    val res = ServerResponse(
+    val res = Http1Sink.response(
       ConnectionOutput(sink, guard, bufferSize),
       guard, isHead, http11, keepAlive, 10.seconds
     )
@@ -370,7 +374,7 @@ object ResponseTest extends TestSuite:
       // Counts the writes that reach the socket, below the connection's buffer.
       def writes(f: ServerResponse => Unit): Seq[Int] =
         val socket = Sink()
-        val res = ServerResponse(
+        val res = Http1Sink.response(
           ConnectionOutput(socket), IoGuard.unchecked(), false, true, true, 10.seconds
         )
         f(res)
@@ -533,7 +537,7 @@ object ResponseTest extends TestSuite:
       val watchdog = Watchdog(10.millis)
       watchdog.register(guard)
       try
-        val res = ServerResponse(
+        val res = Http1Sink.response(
           ConnectionOutput(stuck, guard, 256), guard, false, true, true, Duration.Inf,
           defaultMinWriteRate = DataRate(1000, 100.millis)
         )
@@ -551,7 +555,7 @@ object ResponseTest extends TestSuite:
     test("write deadline"):
       test("expired before writing"):
         val guard = IoGuard.unchecked("write")
-        val res = ServerResponse(ConnectionOutput(Sink(), guard, 256), guard, false, true, true, 10.seconds)
+        val res = Http1Sink.response(ConnectionOutput(Sink(), guard, 256), guard, false, true, true, 10.seconds)
         res.writeTimeout(Duration.Zero)
         val out = res.body()
         assertThrows[SocketTimeoutException](out.write(("x" * 300).getBytes(ISO_8859_1)))
@@ -565,7 +569,7 @@ object ResponseTest extends TestSuite:
         val watchdog = Watchdog(10.millis)
         watchdog.register(guard)
         try
-          val res = ServerResponse(ConnectionOutput(stuck, guard, 256), guard, false, true, true, 50.millis)
+          val res = Http1Sink.response(ConnectionOutput(stuck, guard, 256), guard, false, true, true, 50.millis)
           val out = res.body()
           val start = System.nanoTime()
           assertThrows[SocketTimeoutException]:

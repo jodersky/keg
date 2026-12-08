@@ -1,4 +1,5 @@
-package keg.httpd.http2
+package keg.httpd
+package http2
 
 import java.io.IOException
 import java.nio.charset.StandardCharsets.ISO_8859_1

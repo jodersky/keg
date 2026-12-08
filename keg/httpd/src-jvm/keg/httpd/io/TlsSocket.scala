@@ -1,4 +1,5 @@
 package keg.httpd
+package io
 
 import java.io.{EOFException, IOException}
 import java.net.SocketAddress

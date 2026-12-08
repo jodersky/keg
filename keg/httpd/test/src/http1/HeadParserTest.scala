@@ -1,4 +1,7 @@
 package keg.httpd
+package http1
+
+import keg.httpd.io.*
 
 import utest.*
 import java.io.{ByteArrayInputStream, EOFException, InputStream}

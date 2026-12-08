@@ -1,4 +1,7 @@
 package keg.httpd
+package http1
+
+import keg.httpd.exchange.*
 
 import utest.*
 import java.io.{EOFException, IOException, InputStream}
@@ -36,7 +39,7 @@ object BodyTest extends TestSuite:
     val p = parser()
     var continues = 0
     val head = p.parseRequest(in)
-    val request = ServerRequest(
+    val request = Http1Source.request(
       head, in, p, maxBodySize, timeout, DataRate.Off,
       InetSocketAddress("127.0.0.1", 1234), None,
       () => continues += 1

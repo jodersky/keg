@@ -1,5 +1,6 @@
 package keg.httpd
 
+import keg.httpd.exchange.*
 import utest.*
 import java.nio.charset.StandardCharsets.US_ASCII
 

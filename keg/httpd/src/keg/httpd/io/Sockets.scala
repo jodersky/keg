@@ -1,4 +1,5 @@
 package keg.httpd
+package io
 
 import java.io.Closeable
 import java.net.SocketAddress

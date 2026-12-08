@@ -1,8 +1,10 @@
 package keg.httpd
+package exchange
 
 import java.io.IOException
 import java.nio.channels.FileChannel
 import scala.concurrent.duration.*
+import keg.httpd.io.IoGuard
 
 /** The server's implementation of [[Response]], for one exchange: the
   * protocol-independent part. Framing and sending are the protocol's, see
@@ -274,27 +276,6 @@ private[httpd] final class ServerResponse(
 
 private[httpd] object ServerResponse:
 
-  /** An HTTP/1.1 response, see [[Http1Sink]]. */
-  def apply(
-    out: ConnectionOutput,
-    guard: IoGuard,
-    isHead: Boolean,
-    http11: Boolean,
-    requestKeepAlive: Boolean,
-    defaultWriteTimeout: Duration,
-    defaultMinWriteRate: DataRate = DataRate.Off,
-    closing: () => Boolean = () => false,
-    tunnels: TunnelSupport | Null = null
-  ): ServerResponse =
-    new ServerResponse(
-      Http1Sink(out, http11, requestKeepAlive, closing),
-      guard,
-      isHead,
-      defaultWriteTimeout,
-      defaultMinWriteRate,
-      tunnels
-    )
-
   enum State:
     case Open, Streaming, Done, Broken, Tunnel
 
@@ -309,7 +290,7 @@ private[httpd] object ServerResponse:
     def open(): Tunnel
 
   /** Headers that the server sets itself. (HTTP/2 also drops the other
-    * connection-specific headers, see [[http2.Http2.ConnectionSpecific]].)
+    * connection-specific headers, see [[keg.httpd.http2.Http2.ConnectionSpecific]].)
     */
   private val Reserved = Set("content-length", "transfer-encoding", "connection")
 

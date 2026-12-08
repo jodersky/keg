@@ -1,6 +1,8 @@
-package keg.httpd.http2
+package keg.httpd
+package http2
 
-import keg.httpd.*
+import keg.httpd.exchange.{BodyInputStream, BodySink, Exchange, ResponseHead, ServerRequest, ServerResponse}
+import keg.httpd.io.{BufferedInput, ConnectionOutput, IoGuard, Platform, Watchdog}
 import java.io.{EOFException, IOException, InputStream}
 import java.lang.System.Logger.Level
 import java.net.{SocketAddress, SocketTimeoutException}
@@ -52,7 +54,6 @@ private[httpd] final class Http2Connection(
   import Http2Connection.*
 
   private val settings = config.http2
-  private val log = Connection.log
 
   private val lock = ReentrantLock()
   private val allDone = lock.newCondition() // signalled when no handler runs
@@ -474,7 +475,7 @@ private[httpd] final class Http2Connection(
         config.maxBodySize, config.bodyTimeout, config.minBodyRate, remote, session,
         () => res.sendContinue()
       )
-      if Connection.handle(handler, request, res, req.method, req.path) then res.finish()
+      if Exchange.run(handler, request, res, req.method, req.path) then res.finish()
     catch
       case e: IOException => log.log(Level.DEBUG, s"HTTP/2 stream ${s.id} failed", e)
       case _: InterruptedException => () // killed
@@ -688,7 +689,7 @@ private[httpd] final class Http2Connection(
       n
 
   /** The request body of a stream. */
-  private final class RequestSource(s: Stream) extends keg.httpd.RequestSource:
+  private final class RequestSource(s: Stream) extends keg.httpd.exchange.RequestSource:
     def length: Long = s.declaredLength
     def expectContinue: Boolean =
       s.request.headers.get("expect").exists(_.equalsIgnoreCase("100-continue"))
@@ -733,7 +734,7 @@ private[httpd] final class Http2Connection(
       n
 
   /** The response of a stream. */
-  private final class ResponseSink(s: Stream) extends keg.httpd.ResponseSink with BodySink:
+  private final class ResponseSink(s: Stream) extends keg.httpd.exchange.ResponseSink with BodySink:
     @volatile private var _headSent = false
     private var head: ResponseHead | Null = null // not yet sent
     private var length = -1L

@@ -1,5 +1,6 @@
 package keg.httpd
 
+import keg.httpd.io.*
 import java.io.{InputStream, OutputStream}
 import java.net.SocketAddress
 import java.nio.ByteBuffer

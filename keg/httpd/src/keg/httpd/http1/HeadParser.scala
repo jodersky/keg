@@ -1,7 +1,9 @@
 package keg.httpd
+package http1
 
 import java.io.EOFException
 import java.nio.charset.StandardCharsets.ISO_8859_1
+import keg.httpd.io.BufferedInput
 import Syntax.*
 
 /** How the length of a request body is determined (RFC 9112 §6.3). */
