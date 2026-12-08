@@ -141,6 +141,12 @@ class PayloadTooLargeException(val limit: Long)
 class MalformedRequestException(message: String)
     extends java.io.IOException(message)
 
+/** HTTP/2: the request's stream was reset, by the client (it cancelled the
+  * request) or by the server (the client broke the protocol). Nothing more
+  * can be read or sent; the server doesn't log it as an error.
+  */
+class StreamResetException(message: String) extends java.io.IOException(message)
+
 /** Mutable interface for sending responses.
   *
   * A response is a state machine:

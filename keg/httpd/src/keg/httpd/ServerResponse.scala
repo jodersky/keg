@@ -1,41 +1,30 @@
 package keg.httpd
 
-import java.io.{EOFException, IOException}
-import java.nio.ByteBuffer
+import java.io.IOException
 import java.nio.channels.FileChannel
-import java.nio.charset.StandardCharsets.ISO_8859_1
 import scala.concurrent.duration.*
 
-/** The server's implementation of [[Response]], for one request on a
-  * connection.
+/** The server's implementation of [[Response]], for one exchange: the
+  * protocol-independent part. Framing and sending are the protocol's, see
+  * [[ResponseSink]].
   *
-  * Status, headers and framing are decided when [[body]] is called: a
-  * declared content length gives a fixed-length body, otherwise it is chunked
-  * (or delimited by closing the connection for HTTP/1.0 clients). The head is
-  * put in the connection's buffer, and nothing is sent until the buffer fills
-  * up, the body is flushed, or it is closed. Until then, the server can still
-  * replace the response with an error (see [[sendError]]).
+  * Status and headers are decided when [[body]] is called. Until the head has
+  * reached the client, the server can still replace the response with an
+  * error (see [[sendError]]).
   *
-  * @param out the connection's output
-  * @param guard enforces write deadlines on `out`
+  * @param sink the protocol's side of the response
+  * @param guard enforces write deadlines and rates
   * @param isHead whether the request method is HEAD
-  * @param http11 whether the client speaks HTTP/1.1 (otherwise 1.0)
-  * @param requestKeepAlive whether the client allows reusing the connection
-  * @param closing whether the server is shutting down, in which case the
-  *   connection is not reused
-  * @param tunnels what [[tunnel]] needs from the connection; null if tunnels
+  * @param tunnels what [[tunnel]] needs from the exchange; null if tunnels
   *   aren't possible
   */
 private[httpd] final class ServerResponse(
-  out: ConnectionOutput,
+  sink: ResponseSink,
   guard: IoGuard,
   isHead: Boolean,
-  http11: Boolean,
-  requestKeepAlive: Boolean,
   defaultWriteTimeout: Duration,
-  defaultMinWriteRate: DataRate = DataRate.Off,
-  closing: () => Boolean = () => false,
-  tunnels: ServerResponse.TunnelSupport | Null = null
+  defaultMinWriteRate: DataRate,
+  tunnels: ServerResponse.TunnelSupport | Null
 ) extends Response:
   import ServerResponse.*
 
@@ -49,16 +38,12 @@ private[httpd] final class ServerResponse(
   private var rateSet = false
 
   private var trailers: Headers.Builder | Null = null
-  private var stream: BodyStream | Null = null
+  private var out: BodySink | Null = null
 
-  private var committed = false // head put in the buffer
-  private var sendsAtCommit = 0L
-  private var _keepAlive = false
-
-  /** Whether the status line and headers have been sent, in which case the
-    * response can no longer be replaced.
+  /** Whether any of the response has reached the client, in which case it
+    * can no longer be replaced.
     */
-  def headSent: Boolean = committed && out.sends != sendsAtCommit
+  def headSent: Boolean = sink.headSent
 
   // --- application API ---------------------------------------------------
 
@@ -99,23 +84,18 @@ private[httpd] final class ServerResponse(
 
   def body(): BodyOutputStream =
     checkOpen()
-    val f =
-      if !bodyAllowed || length >= 0 then Framing.Fixed // sends the declared length, if any
-      else if http11 then Framing.Chunked
-      else Framing.CloseDelimited
     state = State.Streaming
-    // A head larger than the buffer is sent right away. If that fails, the
-    // error is reported by the stream.
-    try commit(f)
+    applyLimits()
+    // The protocol may send a large head right away. If that fails, the error
+    // is reported by the stream.
+    try out = sink.open(head(), length, bodyAllowed, closeRequested)
     catch case _: IOException => state = State.Broken
-    val s = new BodyStream
-    stream = s
-    s
+    new BodyStream
 
   def trailer(name: String, value: String): Unit =
     if state != State.Streaming then
       throw new IllegalStateException("trailers can only be added while sending the body")
-    if framing != Framing.Chunked || !bodyAllowed then
+    if !bodyAllowed || !sink.trailersAllowed then
       throw new IllegalStateException("trailers require a chunked body")
     val n = validName(name)
     val v = validValue(name, value)
@@ -134,11 +114,11 @@ private[httpd] final class ServerResponse(
       throw new IllegalStateException("not an upgrade or CONNECT request")
     if !t.requestConsumed then
       throw new IllegalStateException("the request body must be read to the end first")
-    statusCode = if t.isConnect then 200 else 101
+    statusCode = 0 // chosen by the protocol
     reason = ""
     state = State.Tunnel
-    commit(Framing.Tunnel)
-    try out.flush()
+    applyLimits()
+    try sink.tunnel(t, head())
     catch
       case e: IOException =>
         state = State.Broken
@@ -153,7 +133,7 @@ private[httpd] final class ServerResponse(
     *   reused
     */
   def finish(): Boolean =
-    if state == State.Done then _keepAlive
+    if state == State.Done then sink.keepAlive
     else if state == State.Tunnel then false
     else
       // The application didn't complete the response. If nothing was sent
@@ -166,16 +146,17 @@ private[httpd] final class ServerResponse(
     */
   def complete: Boolean = state == State.Done || state == State.Tunnel
 
-  /** Send `100 Continue`, unless the head has already been sent. */
+  /** Send `100 Continue`, unless the head has already been sent. May be
+    * called from another thread than the one writing the response.
+    */
   def sendContinue(): Unit =
     if !headSent then
       applyLimits()
-      // body data may be buffered already; this must go out before it
-      out.writeDirect(Continue)
+      sink.sendContinue()
 
   /** Replace the response with an empty error response, and close the
     * connection afterwards. Possible only as long as the head has not been
-    * written.
+    * sent.
     */
   def sendError(code: Int): Unit =
     if headSent then throw new IllegalStateException("response already sent")
@@ -187,9 +168,9 @@ private[httpd] final class ServerResponse(
     closeRequested = true
     state = State.Streaming
     try
-      out.discard() // head and body data of the replaced response, if any
-      commit(Framing.Fixed)
-      out.flush()
+      sink.discard() // head and body data of the replaced response, if any
+      applyLimits()
+      sink.open(head(), length, bodyAllowed, close = true).close(null)
       state = State.Done
     catch
       case e: IOException =>
@@ -201,66 +182,19 @@ private[httpd] final class ServerResponse(
   private def bodyAllowed: Boolean =
     !isHead && statusCode != 204 && statusCode != 304
 
-  private var framing = Framing.Fixed
-
-  /** Put the status line and headers, with the given framing, in the
-    * connection's buffer.
-    */
-  private def commit(f: Framing): Unit =
-    framing = f
-    _keepAlive = requestKeepAlive && !closeRequested && f != Framing.CloseDelimited &&
-      f != Framing.Tunnel && !closing()
-    applyLimits()
-
-    val sb = new java.lang.StringBuilder(256)
-    sb.append("HTTP/1.1 ").append(statusCode).append(' ')
-    sb.append(if reason.isEmpty then reasonPhrase(statusCode) else reason).append("\r\n")
-    val h = headers.result()
-    var i = 0
-    while i < h.size do
-      sb.append(h.names(i)).append(": ").append(h.values(i)).append("\r\n")
-      i += 1
+  /** Status, reason and headers, with a date. */
+  private def head(): ResponseHead =
     // RFC 9110 §6.6.1: origin servers with a clock must send a date
-    if h.get("date").isEmpty then sb.append("date: ").append(HttpDate.now()).append("\r\n")
-    f match
-      case Framing.Fixed =>
-        // RFC 9110 §8.6: never with 204
-        if length >= 0 && statusCode != 204 then
-          sb.append("content-length: ").append(length).append("\r\n")
-      case Framing.Chunked =>
-        sb.append("transfer-encoding: chunked\r\n")
-      case Framing.CloseDelimited =>
-      case Framing.Tunnel =>
-    if f == Framing.Tunnel then
-      // RFC 9110 §7.8; nothing for CONNECT (§9.3.6: no framing headers)
-      if statusCode == 101 then
-        sb.append("connection: upgrade\r\nupgrade: ").append(tunnels.nn.upgrade).append("\r\n")
-    else if http11 && !_keepAlive then sb.append("connection: close\r\n")
-    else if !http11 && _keepAlive then sb.append("connection: keep-alive\r\n")
-    sb.append("\r\n")
+    if headers.result().get("date").isEmpty then headers.add("date", HttpDate.now())
+    ResponseHead(statusCode, reason, headers.result())
 
-    committed = true
-    sendsAtCommit = out.sends
-    out.write(sb.toString.getBytes(ISO_8859_1))
-
-  /** The response body.
-    *
-    * Data is buffered in the connection's buffer, behind the head (and, after
-    * a chunked body's first send, behind the previous chunk's CRLF). Each send
-    * is one gathering write of: what precedes the data, the chunk header, the
-    * buffered data, an array too large to buffer (if any), and the chunk's
-    * CRLF (plus the last chunk and trailers on close). Every send of a chunked
-    * body is one chunk, so chunks are as large as the buffer, whatever the
-    * size of the application's writes.
-    */
+  /** The response body: checks, then the protocol's [[BodySink]]. */
   private final class BodyStream extends BodyOutputStream:
     private var written = 0L // body bytes accepted from the application
-    private var dataStart = out.position // buffered body data starts here
-    private def chunked = framing == Framing.Chunked
 
-    private def checkWritable(): Unit =
+    private def checkWritable(): BodySink =
       state match
-        case State.Streaming =>
+        case State.Streaming => out.nn
         case State.Broken => throw new IOException("response broken by a previous error")
         case _ => throw new IOException("stream closed")
 
@@ -275,97 +209,50 @@ private[httpd] final class ServerResponse(
 
     override def write(b: Array[Byte], off: Int, len: Int): Unit =
       java.util.Objects.checkFromIndexSize(off, len, b.length)
-      checkWritable()
+      val o = checkWritable()
       if len == 0 then return
       checkLength(len)
       written += len
       if !bodyAllowed then return // discarded
-      guarded:
-        if len <= out.space then out.append(b, off, len)
-        else if len >= out.size / 2 then
-          // large: sent along with what's buffered, without copying
-          send(ByteBuffer.wrap(b, off, len), last = false)
-        else
-          var pos = off
-          var left = len
-          while left > 0 do
-            val n = math.min(left, room())
-            out.append(b, pos, n)
-            pos += n
-            left -= n
+      guarded(o.write(b, off, len))
 
     def transferFrom(in: java.io.InputStream): Long =
-      checkWritable()
+      val o = checkWritable()
       if !bodyAllowed then return 0
+      val max = if length >= 0 then length - written else Long.MaxValue
       var total = 0L
       guarded:
-        var done = false
-        while !done do
-          val max =
-            if length >= 0 then math.min(room().toLong, length - written).toInt
-            else room()
-          if max == 0 then
-            // the declared length is reached, so `in` must be at its end
-            if in.read() != -1 then
-              throw new IOException("response body exceeds the declared content length")
-            done = true
-          else
-            val n = out.appendFrom(in, max)
-            if n < 0 then done = true
-            else
-              written += n
-              total += n
+        total = o.transferFrom(in, max)
+        written += total
+        // the declared length is reached, so `in` must be at its end
+        if total == max && in.read() != -1 then
+          throw new IOException("response body exceeds the declared content length")
       total
 
     def transferFrom(file: FileChannel, position: Long, count: Long): Unit =
       require(position >= 0 && count >= 0, "position and count must not be negative")
-      checkWritable()
+      val o = checkWritable()
       checkLength(count)
       if !bodyAllowed || count == 0 then return
-      guarded:
-        if count <= out.space then
-          // small: copied into the buffer, saving a system call
-          var pos = position
-          val end = position + count
-          while pos < end do
-            val n = out.appendFrom(file, pos, (end - pos).toInt)
-            if n < 0 then
-              throw new EOFException(s"file ended after ${pos - position} of $count bytes")
-            pos += n
-        else
-          // zero copy: send what's buffered and the chunk header, then the
-          // file (sendfile), then buffer the chunk's CRLF
-          if chunked then
-            val dataLength = out.position - dataStart
-            out.gather(Array(
-              out.slice(0, dataStart),
-              chunkHeader(dataLength + count),
-              out.slice(dataStart, out.position)
-            ))
-            out.discard()
-          out.transferFile(file, position, count)
-          if chunked then out.append(Crlf, 0, Crlf.length)
-          dataStart = out.position
+      guarded(o.transferFile(file, position, count))
       written += count
 
-    /** Room in the buffer, sending it if it is full. */
-    private def room(): Int =
-      if out.space == 0 then send(null, last = false)
-      out.space
-
     override def flush(): Unit =
-      checkWritable()
-      guarded(send(null, last = false))
+      val o = checkWritable()
+      guarded(o.flush())
 
     override def close(): Unit =
       if state == State.Done then return
-      checkWritable()
+      val o = checkWritable()
       if bodyAllowed && length >= 0 && written < length then
         state = State.Broken
         throw new IOException(
           s"response body closed after $written of $length declared bytes"
         )
-      guarded(send(null, last = true))
+      guarded(o.close(trailers match
+        case null => null
+        case t: Headers.Builder => t.result()
+      ))
       state = State.Done
 
     private inline def guarded(inline body: Unit): Unit =
@@ -374,47 +261,6 @@ private[httpd] final class ServerResponse(
         case e: IOException =>
           state = State.Broken
           throw e
-
-    /** Send everything buffered and `extra`, as one chunk if chunked. */
-    private def send(extra: ByteBuffer | Null, last: Boolean): Unit =
-      val extraLength = if extra == null then 0 else extra.remaining
-      if !chunked then
-        if extra == null then out.send()
-        else
-          out.gather(Array(out.slice(0, out.position), extra))
-          out.discard()
-      else
-        val dataLength = out.position - dataStart + extraLength
-        val bufs = new Array[ByteBuffer](6)
-        var n = 0
-        def add(b: ByteBuffer) =
-          bufs(n) = b
-          n += 1
-        add(out.slice(0, dataStart))
-        if dataLength > 0 then
-          add(chunkHeader(dataLength))
-          add(out.slice(dataStart, out.position))
-          if extra != null then add(extra)
-          add(ByteBuffer.wrap(Crlf))
-        if last then add(ByteBuffer.wrap(lastChunk()))
-        out.gather(if n == bufs.length then bufs else java.util.Arrays.copyOf(bufs, n))
-        out.discard()
-      dataStart = 0
-
-    private def chunkHeader(n: Long): ByteBuffer =
-      ByteBuffer.wrap((java.lang.Long.toHexString(n) + "\r\n").getBytes(ISO_8859_1))
-
-    /** The last chunk, trailers and the final CRLF. */
-    private def lastChunk(): Array[Byte] = trailers match
-      case null => LastChunk
-      case t: Headers.Builder =>
-        val h = t.result()
-        val sb = new java.lang.StringBuilder("0\r\n")
-        var i = 0
-        while i < h.size do
-          sb.append(h.names(i)).append(": ").append(h.values(i)).append("\r\n")
-          i += 1
-        sb.append("\r\n").toString.getBytes(ISO_8859_1)
 
   private def validName(name: String): String =
     require(Syntax.isToken(name), s"invalid header name: '$name'")
@@ -428,13 +274,31 @@ private[httpd] final class ServerResponse(
 
 private[httpd] object ServerResponse:
 
+  /** An HTTP/1.1 response, see [[Http1Sink]]. */
+  def apply(
+    out: ConnectionOutput,
+    guard: IoGuard,
+    isHead: Boolean,
+    http11: Boolean,
+    requestKeepAlive: Boolean,
+    defaultWriteTimeout: Duration,
+    defaultMinWriteRate: DataRate = DataRate.Off,
+    closing: () => Boolean = () => false,
+    tunnels: TunnelSupport | Null = null
+  ): ServerResponse =
+    new ServerResponse(
+      Http1Sink(out, http11, requestKeepAlive, closing),
+      guard,
+      isHead,
+      defaultWriteTimeout,
+      defaultMinWriteRate,
+      tunnels
+    )
+
   enum State:
     case Open, Streaming, Done, Broken, Tunnel
 
-  enum Framing:
-    case Fixed, Chunked, CloseDelimited, Tunnel
-
-  /** What a response needs from its connection to open a tunnel. */
+  /** What a response needs from its exchange to open a tunnel. */
   trait TunnelSupport:
     def isConnect: Boolean
     /** The requested upgrade, or null. */
@@ -444,11 +308,10 @@ private[httpd] object ServerResponse:
     /** Called once the head has been sent. */
     def open(): Tunnel
 
+  /** Headers that the server sets itself. (HTTP/2 also drops the other
+    * connection-specific headers, see [[http2.Http2.ConnectionSpecific]].)
+    */
   private val Reserved = Set("content-length", "transfer-encoding", "connection")
-
-  private val Crlf = "\r\n".getBytes(ISO_8859_1)
-  private val LastChunk = "0\r\n\r\n".getBytes(ISO_8859_1)
-  private val Continue = "HTTP/1.1 100 Continue\r\n\r\n".getBytes(ISO_8859_1)
 
   def reasonPhrase(code: Int): String = code match
     case 100 => "Continue"

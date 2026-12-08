@@ -4,16 +4,21 @@ import java.net.SocketAddress
 import javax.net.ssl.SSLSession
 import scala.concurrent.duration.*
 
-/** The server's implementation of [[Request]], for one request on a
-  * connection.
+/** The server's implementation of [[Request]], for one exchange: the
+  * protocol-independent part. The body comes from the protocol, see
+  * [[RequestSource]].
   *
-  * @param sendContinue writes `100 Continue` to the client. The server must
-  *   skip it if the response has already been committed.
+  * @param upgrade the requested protocol upgrade, or null
+  * @param sendContinue sends `100 Continue` to the client, unless the
+  *   response has already been sent
   */
 private[httpd] final class ServerRequest(
-  head: RequestHead,
-  in: BufferedInput,
-  fieldParser: HeadParser,
+  _method: String,
+  _target: String,
+  _version: String,
+  _headers: Headers,
+  upgrade: String | Null,
+  source: RequestSource,
   defaultMaxBodySize: Long,
   defaultBodyTimeout: Duration,
   defaultMinBodyRate: DataRate,
@@ -23,13 +28,12 @@ private[httpd] final class ServerRequest(
 ) extends Request:
 
   private var stream: BodyInputStream | Null = null
-  private var continued = false
 
-  def method(): String = head.method
-  def target(): String = head.target
-  def version(): String = head.version
-  def headers(): Headers = head.headers
-  def upgradeProtocol(): Option[String] = Option(head.upgrade)
+  def method(): String = _method
+  def target(): String = _target
+  def version(): String = _version
+  def headers(): Headers = _headers
+  def upgradeProtocol(): Option[String] = Option(upgrade)
   def remoteAddress(): SocketAddress = remote
   def tlsSession(): Option[SSLSession] = tls
 
@@ -51,27 +55,21 @@ private[httpd] final class ServerRequest(
       case null => defaultMinBodyRate
       case r: DataRate => r
 
-    head.framing match
-      case Framing.Length(n) if n > max =>
-        // Rejected without reading. The body (if the client sends it) is
-        // unread, so the connection can't be reused.
-        stream = Broken
-        throw new PayloadTooLargeException(max)
-      case _ =>
+    if source.length > max then
+      // Rejected without reading. The body (if the client sends it) is unread.
+      stream = Broken
+      throw new PayloadTooLargeException(max)
 
-    setDeadline(t)
-    in.setMinRate(rate)
-    if head.expectContinue && head.framing != Framing.Length(0) then
-      sendContinue()
-      continued = true
+    source.limits(t, rate)
+    if source.expectContinue && source.length != 0 then sendContinue()
 
-    val s = openStream(max)
+    val s = source.open(max)
     stream = s
     s
 
   /** Whether the request body (if any) has been read to the end. */
   def bodyConsumed: Boolean = stream match
-    case null => head.framing == Framing.Length(0)
+    case null => source.length == 0
     case s: BodyInputStream => s.complete
 
   def trailers(): Headers =
@@ -80,43 +78,48 @@ private[httpd] final class ServerRequest(
       throw new IllegalStateException("the body has not been read to the end")
     s.trailers
 
-  private def setDeadline(timeout: Duration): Unit =
-    timeout match
-      case d: FiniteDuration =>
-        val nanos = d.toNanos
-        // far-away deadlines would overflow System.nanoTime arithmetic
-        if nanos > Long.MaxValue / 4 then in.setIdleTimeout(0)
-        else in.setDeadline(System.nanoTime() + nanos)
-      case Duration.Inf => in.setIdleTimeout(0)
-      case _ => in.setDeadline(System.nanoTime()) // MinusInf: already expired
-
-  private def openStream(max: Long): BodyInputStream = head.framing match
-    case Framing.Length(0) => EmptyInputStream()
-    case Framing.Length(n) => FixedLengthInputStream(in, n)
-    case Framing.Chunked => ChunkedInputStream(in, fieldParser, max)
-
   /** Called by the server once the handler has returned. Discards up to
-    * `maxDrain` bytes of unread body, within the given deadline.
+    * `maxDrain` bytes of unread body, within the given deadline, if the
+    * protocol needs to.
     *
     * @return true if the whole request has been consumed and the connection
     *   can be reused for the next one
     */
   def finish(maxDrain: Long, deadline: Long): Boolean =
-    val s = stream match
-      case null =>
-        if head.framing == Framing.Length(0) then return true
-        // The client was told to wait for 100 Continue, which was never sent.
-        // It may or may not send the body, so the connection is in an
-        // unknown state.
-        if head.expectContinue then return false
-        openStream(Long.MaxValue)
-      case s: BodyInputStream => s
-    in.setDeadline(deadline)
-    in.setMinRate(DataRate.Off) // bounded by the deadline
-    s.drain(maxDrain)
+    if stream eq Broken then false
+    else source.finish(stream, maxDrain, deadline)
 
   private object Broken extends BodyInputStream:
     def complete = false
     protected def readBody(buf: Array[Byte], off: Int, len: Int) =
       throw new IllegalStateException("unreachable")
     override def broken = true
+
+private[httpd] object ServerRequest:
+
+  /** An HTTP/1.x request, see [[Http1Source]]. */
+  def apply(
+    head: RequestHead,
+    in: BufferedInput,
+    fieldParser: HeadParser,
+    defaultMaxBodySize: Long,
+    defaultBodyTimeout: Duration,
+    defaultMinBodyRate: DataRate,
+    remote: SocketAddress,
+    tls: Option[SSLSession],
+    sendContinue: () => Unit
+  ): ServerRequest =
+    new ServerRequest(
+      head.method,
+      head.target,
+      head.version,
+      head.headers,
+      head.upgrade,
+      Http1Source(head, in, fieldParser),
+      defaultMaxBodySize,
+      defaultBodyTimeout,
+      defaultMinBodyRate,
+      remote,
+      tls,
+      sendContinue
+    )

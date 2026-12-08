@@ -38,8 +38,9 @@ enum Listener:
   * server's `headerTimeout`. A failed handshake closes the connection. The
   * session is available as [[Request.tlsSession]].
   *
-  * ALPN: `http/1.1` is offered to clients that ask for a protocol; a client
-  * that only accepts others (e.g. `h2`) fails the handshake.
+  * ALPN: `h2` (unless HTTP/2 is disabled, see [[Http2Config]]) and
+  * `http/1.1` are offered to clients that ask for a protocol; a client that
+  * only accepts others fails the handshake.
   *
   * @param context provides the server's keys and the certificates trusted for
   *   client authentication. Its key manager also chooses the certificate by
@@ -101,6 +102,7 @@ enum ClientAuth:
   * @param maxConnections maximum number of open connections, across all
   *   listeners. When reached, the server stops accepting until one closes;
   *   further clients wait in the listen backlog.
+  * @param http2 HTTP/2 support and its limits
   */
 case class ServerConfig(
   maxRequestLineSize: Int = 8 * 1024,
@@ -115,8 +117,37 @@ case class ServerConfig(
   minWriteRate: DataRate = DataRate(240, 5.seconds),
   maxDrainSize: Long = 64 * 1024,
   drainTimeout: FiniteDuration = 5.seconds,
-  maxConnections: Int = 10_000
+  maxConnections: Int = 10_000,
+  http2: Http2Config = Http2Config()
 )
+
+/** HTTP/2 (RFC 9113).
+  *
+  * In cleartext, a client that starts the connection with HTTP/2's preface
+  * ("prior knowledge") is served with HTTP/2. Over TLS, it is offered with
+  * ALPN (`h2`), on the JVM. The other limits of [[ServerConfig]] apply to each
+  * stream as they do to each HTTP/1.1 request; `idleTimeout` applies while a
+  * connection has no streams.
+  *
+  * @param enabled whether to serve HTTP/2 at all
+  * @param maxConcurrentStreams how many requests a client may have in
+  *   progress at once on a connection. A request counts until its handler
+  *   returns.
+  * @param streamWindowSize how many bytes of a request body a client may
+  *   send ahead of the application reading them. At least 65535.
+  * @param connectionWindowSize the same, for all of a connection's requests
+  *   together: it bounds the memory a connection uses for request bodies. At
+  *   least 65535.
+  */
+case class Http2Config(
+  enabled: Boolean = true,
+  maxConcurrentStreams: Int = 100,
+  streamWindowSize: Int = 256 * 1024,
+  connectionWindowSize: Int = 1024 * 1024
+):
+  require(maxConcurrentStreams > 0, "maxConcurrentStreams must be positive")
+  require(streamWindowSize >= 65535, "streamWindowSize must be at least 65535")
+  require(connectionWindowSize >= 65535, "connectionWindowSize must be at least 65535")
 
 /** A low-level HTTP/1.1 server.
   *

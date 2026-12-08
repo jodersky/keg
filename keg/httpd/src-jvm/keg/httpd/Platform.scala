@@ -33,8 +33,13 @@ private[httpd] object Platform:
         throw e
     ChannelListener(ch, tcp = false)
 
-  /** Wrap `socket` in TLS, as a server, and do the handshake. */
-  def startTls(socket: StreamSocket, tls: Tls): (StreamSocket, Option[javax.net.ssl.SSLSession]) =
+  /** Wrap `socket` in TLS, as a server, and do the handshake.
+    *
+    * @param http2 whether to offer HTTP/2 with ALPN
+    * @return the socket, the session, and the protocol chosen with ALPN
+    *   (empty if the client didn't ask)
+    */
+  def startTls(socket: StreamSocket, tls: Tls, http2: Boolean): (StreamSocket, Option[javax.net.ssl.SSLSession], String) =
     val engine = tls.context.createSSLEngine()
     engine.setUseClientMode(false)
     val params = engine.getSSLParameters
@@ -42,12 +47,12 @@ private[httpd] object Platform:
       case ClientAuth.Off => ()
       case ClientAuth.Requested => params.setWantClientAuth(true)
       case ClientAuth.Required => params.setNeedClientAuth(true)
-    params.setApplicationProtocols(Array("http/1.1"))
+    params.setApplicationProtocols(if http2 then Array("h2", "http/1.1") else Array("http/1.1"))
     tls.configure(params)
     engine.setSSLParameters(params)
     val s = TlsSocket(socket, engine)
     val session = s.handshake()
-    (s, Some(session))
+    (s, Some(session), Option(engine.getApplicationProtocol).getOrElse(""))
 
   /** Connect to a Unix domain socket. */
   def connectUnix(path: Path): StreamSocket = ChannelSocket(SocketChannel.open(UnixDomainSocketAddress.of(path)))

@@ -164,10 +164,12 @@ object TlsTest extends TestSuite:
 
     test("http client"):
       withTlsServer(describe): port =>
-        val client = HttpClient.newBuilder().sslContext(clientContext()).build()
+        // HTTP/2 has tests of its own, see Http2Test
+        val client = HttpClient.newBuilder().sslContext(clientContext())
+          .version(HttpClient.Version.HTTP_1_1).build()
         val get = client.send(HttpRequest.newBuilder(https(port, "/a")).build(), HttpResponse.BodyHandlers.ofString())
         assert(get.statusCode == 200)
-        assert(get.version == HttpClient.Version.HTTP_1_1) // offered h2 too, ALPN chose http/1.1
+        assert(get.version == HttpClient.Version.HTTP_1_1)
         assert(get.headers.firstValue("x-target").get == "/a")
         assert(get.headers.firstValue("x-protocol").get == "TLSv1.3")
         assert(get.headers.firstValue("x-peer").get == "none")
@@ -254,9 +256,9 @@ object TlsTest extends TestSuite:
           assert(e.getMessage.contains("certificate_required"))
 
     test("handshake failures"):
-      test("ALPN without http/1.1"):
+      test("ALPN without a protocol we speak"):
         withTlsServer(): port =>
-          val c = TlsClient(port, protocols = Seq("h2"))
+          val c = TlsClient(port, protocols = Seq("spdy/3"))
           val e = assertThrows[SSLException](c.socket.startHandshake())
           assert(e.getMessage.contains("no_application_protocol"))
       test("plain HTTP"):
@@ -278,7 +280,7 @@ object TlsTest extends TestSuite:
           s.close()
       test("the server goes on"):
         withTlsServer(): port =>
-          val bad = TlsClient(port, protocols = Seq("h2"))
+          val bad = TlsClient(port, protocols = Seq("spdy/3"))
           assertThrows[SSLException](bad.socket.startHandshake())
           val c = TlsClient(port)
           c.send("GET /ok HTTP/1.1\r\nhost: x\r\n\r\n")

@@ -23,7 +23,11 @@ private[httpd] final case class RequestHead(
   expectContinue: Boolean,
   /** The requested protocol upgrade (HTTP/1.1 only), or null. */
   upgrade: String | Null = null
-)
+):
+  /** Whether this is the start of HTTP/2's connection preface, which
+    * continues with `SM\r\n\r\n` (RFC 9113 §3.4).
+    */
+  def isHttp2Preface: Boolean = version == "HTTP/2.0"
 
 /** The request is invalid and must be answered with `status`, after which
   * the connection is closed.
@@ -84,6 +88,10 @@ private[httpd] final class HeadParser(
 
   /** Parse a request head.
     *
+    * The start of HTTP/2's connection preface, `PRI * HTTP/2.0` and an empty
+    * header section, is returned as a head with version `HTTP/2.0`, see
+    * [[RequestHead.isHttp2Preface]]. Other versions than 1.x get 505.
+    *
     * @return null if the connection was closed before a request started
     */
   def parseRequest(in: BufferedInput): RequestHead =
@@ -134,6 +142,13 @@ private[httpd] final class HeadParser(
     b = next(in)
     if b == -1 then throw eof()
     if b != LF then throw bad("CR not followed by LF")
+    if method == "PRI" && target == "*" && len == 8 &&
+      new String(scratch, 0, 8, ISO_8859_1) == "HTTP/2.0"
+    then
+      // the start of HTTP/2's connection preface
+      val headers = parseFields(in)
+      if !headers.isEmpty then throw new RequestHeadException(505, "unsupported HTTP version")
+      return RequestHead(method, target, "HTTP/2.0", headers, Framing.Length(0), false, false)
     val version = parseVersion()
 
     val headers = parseFields(in)

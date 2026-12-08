@@ -1,7 +1,11 @@
 # httpd: design notes for HTTP/2 and gRPC
 
-Not implemented yet. This note records how HTTP/2 and gRPC would fit into
-httpd, given its model: blocking APIs, one virtual thread per exchange.
+This note records how HTTP/2 and gRPC fit into httpd, given its model:
+blocking APIs, one virtual thread per exchange.
+
+Status: the exchange/protocol split and HTTP/2 (prior knowledge, and ALPN
+over TLS) are implemented, see `http2/`. Not yet: tunnels and websockets over
+HTTP/2, an HPACK dynamic table for responses, the cancellation signal, gRPC.
 
 ## HTTP/2
 

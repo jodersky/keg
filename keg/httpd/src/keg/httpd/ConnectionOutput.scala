@@ -11,7 +11,8 @@ import java.nio.channels.FileChannel
   * trailer) in a single gathering write (`writev`), so that framing never
   * requires moving or copying data. See `ServerResponse.BodyStream`.
   *
-  * Not thread-safe.
+  * Not thread-safe, except that [[writeDirect]] may be called from another
+  * thread: writes to the socket are serialized.
   *
   * @param socket the connection's socket
   * @param guard enforces write deadlines
@@ -24,7 +25,8 @@ private[httpd] final class ConnectionOutput(
 ):
   private val buf = new Array[Byte](size)
   private var end = 0 // end of pending bytes
-  private var _sends = 0L
+  @volatile private var _sends = 0L
+  private val lock = new Object
 
   /** Number of writes to the socket so far, except [[writeDirect]]. Tells
     * whether anything buffered at some point has been sent since.
@@ -51,18 +53,23 @@ private[httpd] final class ConnectionOutput(
   /** Write pending bytes to the socket. */
   def send(): Unit =
     if end > 0 then
-      _sends += 1
-      writeFully(buf, 0, end)
+      lock.synchronized:
+        _sends += 1
+        writeFully(buf, 0, end)
     end = 0
 
   def flush(): Unit = send()
 
-  /** Write bytes to the socket right away, ahead of pending ones.
+  /** Write bytes to the socket right away, ahead of pending ones, unless
+    * `unless` holds. `unless` is evaluated with other writes excluded.
     *
     * Only for bytes that must precede data that is still being buffered, e.g.
-    * `100 Continue` while a response is being written.
+    * `100 Continue` while a response is being written. May be called from
+    * another thread than the one writing.
     */
-  def writeDirect(b: Array[Byte]): Unit = writeFully(b, 0, b.length)
+  def writeDirect(b: Array[Byte], unless: => Boolean = false): Unit =
+    lock.synchronized:
+      if !unless then writeFully(b, 0, b.length)
 
   /** Send pending bytes, then `count` bytes of `file` from `position`,
     * without copying them through the buffer where possible (sendfile).
@@ -71,20 +78,21 @@ private[httpd] final class ConnectionOutput(
     */
   def transferFile(file: FileChannel, position: Long, count: Long): Unit =
     send()
-    _sends += 1
-    var pos = position
-    val end = position + count
-    while pos < end do
-      val n = guard.guard(end - pos)(socket.sendFile(file, pos, end - pos))
-      guard.transferred(n)
-      if n == 0 && pos >= file.size() then
-        throw new EOFException(s"file ended after ${pos - position} of $count bytes")
-      pos += n
+    lock.synchronized:
+      _sends += 1
+      var pos = position
+      val end = position + count
+      while pos < end do
+        val n = guard.guard(end - pos)(socket.sendFile(file, pos, end - pos))
+        guard.transferred(n)
+        if n == 0 && pos >= file.size() then
+          throw new EOFException(s"file ended after ${pos - position} of $count bytes")
+        pos += n
 
   /** Write all of `bufs` in as few system calls as possible (usually one).
     * The caller resets what it took from the buffer, see [[discard]].
     */
-  def gather(bufs: Array[ByteBuffer]): Unit =
+  def gather(bufs: Array[ByteBuffer]): Unit = lock.synchronized:
     _sends += 1
     var i = 0
     while i < bufs.length do
