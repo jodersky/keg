@@ -79,6 +79,7 @@ object keg extends Module:
     def moduleDeps = Seq(keg.util.jvm, keg.forms.jvm, keg.httpd.jvm)
     def mvnDeps = commonDeps ++ Seq(
       // thirdparty.slf4jSimple,
+      thirdparty.scribeJpl, // httpd logs through System.Logger: to scribe
       thirdparty.undertow,
       thirdparty.jbossThreads
     )
