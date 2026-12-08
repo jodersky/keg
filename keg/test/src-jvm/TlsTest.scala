@@ -98,6 +98,12 @@ object TlsTest extends TestSuite:
           assert(response.statusCode == 200)
           assert(response.text() == "Hello, world!")
 
+      test("httpd"):
+        withServer(serverKey, serverCert, None, keg.transport.httpd.HttpdTransport): url =>
+          val response = requests.get(s"$url/hello", sslContext = keg.transport.Platform.mkSslContext(serverKey.toNIO, serverCert.toNIO, Some(serverCaCert.toNIO)))
+          assert(response.statusCode == 200)
+          assert(response.text() == "Hello, world!")
+
     test("valid mtls"):
       def testValid(transport: keg.transport.Transport) = withServer(serverKey, serverCert, Some(clientCaCert), transport = transport): url =>
           val sslContext = keg.transport.Platform.mkSslContext(clientKey.toNIO, clientCert.toNIO, Some(serverCaCert.toNIO))
@@ -110,6 +116,9 @@ object TlsTest extends TestSuite:
 
       test("uhttp"):
         testValid(keg.transport.uhttp.UhttpTransport)
+
+      test("httpd"):
+        testValid(keg.transport.httpd.HttpdTransport)
 
     test("client cert not configured"):
       // if client cert is not configured server side, it should be ignored
@@ -124,6 +133,9 @@ object TlsTest extends TestSuite:
 
       test("uhttp"):
         testValid(keg.transport.uhttp.UhttpTransport)
+
+      test("httpd"):
+        testValid(keg.transport.httpd.HttpdTransport)
 
     test("altnames"):
       def testAltNames(transport: keg.transport.Transport) = withServer(serverKey, serverCert, Some(clientCaCert), transport = transport): url =>
@@ -142,6 +154,9 @@ object TlsTest extends TestSuite:
       test("uhttp"):
         testAltNames(keg.transport.uhttp.UhttpTransport)
 
+      test("httpd"):
+        testAltNames(keg.transport.httpd.HttpdTransport)
+
     test("invalid mtls"):
       def testInvalid(transport: keg.transport.Transport) = withServer(serverKey, serverCert, Some(clientCaCert), transport = transport): url =>
           val sslContext = keg.transport.Platform.mkSslContext(clientKey.toNIO, clientCert.toNIO, None)
@@ -153,3 +168,6 @@ object TlsTest extends TestSuite:
 
       test("uhttp"):
         testInvalid(keg.transport.uhttp.UhttpTransport)
+
+      test("httpd"):
+        testInvalid(keg.transport.httpd.HttpdTransport)

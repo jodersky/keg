@@ -43,6 +43,10 @@ private[httpd] object Platform:
   def startThread(name: String)(body: => Unit): Thread =
     Thread.ofPlatform().name(name).daemon(true).start(() => body)
 
+  /** Unreachable: a `Tls` can't be created on Scala Native (see [[Tls]]). */
+  def startTls(socket: StreamSocket, tls: Tls): (StreamSocket, Option[javax.net.ssl.SSLSession]) =
+    throw new UnsupportedOperationException("TLS is not supported on Scala Native")
+
   def listenTcp(host: String, port: Int, backlog: Int): ListeningSocket =
     val address = InetAddress.getByName(host)
     val family = if address.isInstanceOf[Inet6Address] then socket.AF_INET6 else socket.AF_INET

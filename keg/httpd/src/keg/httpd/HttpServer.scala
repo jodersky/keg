@@ -11,11 +11,11 @@ import scala.concurrent.duration.*
 /** An address to listen on.
   *
   * `backlog` is the maximum length of the queue of pending connections. 0 uses
-  * the OS default.
+  * the OS default. With `tls`, connections are encrypted (HTTPS).
   */
 enum Listener:
   /** A TCP socket. Port 0 picks a free port, see [[HttpServer.boundAddresses]]. */
-  case Tcp(host: String, port: Int, backlog: Int = 0)
+  case Tcp(host: String, port: Int, backlog: Int = 0, tls: Option[Tls] = None)
 
   /** A Unix domain socket, at `path` in the file system.
     *
@@ -24,7 +24,52 @@ enum Listener:
     * live socket or any other kind of file. The file is deleted when the
     * server stops.
     */
-  case Unix(path: Path, backlog: Int = 0)
+  case Unix(path: Path, backlog: Int = 0, tls: Option[Tls] = None)
+
+  def tls: Option[Tls]
+
+/** TLS settings of a listener. Only supported on the JVM: Scala Native has no
+  * TLS implementation, and programs that create a `Tls` don't link.
+  *
+  * The handshake runs on the connection's thread, and must finish within the
+  * server's `headerTimeout`. A failed handshake closes the connection. The
+  * session is available as [[Request.tlsSession]].
+  *
+  * ALPN: `http/1.1` is offered to clients that ask for a protocol; a client
+  * that only accepts others (e.g. `h2`) fails the handshake.
+  *
+  * @param context provides the server's keys and the certificates trusted for
+  *   client authentication. Its key manager also chooses the certificate by
+  *   server name (SNI), and can be replaced to reload certificates.
+  * @param clientAuth whether to ask clients for a certificate
+  * @param configure adjusts the parameters of each connection, e.g. protocols
+  *   or cipher suites, after httpd has set client authentication and ALPN
+  */
+final class Tls(
+  val context: javax.net.ssl.SSLContext,
+  val clientAuth: ClientAuth = ClientAuth.Off,
+  val configure: javax.net.ssl.SSLParameters => Unit = Tls.keepParameters
+)
+
+// Not a case class, and no lambda over SSL types: Scala Native refuses to
+// link code that uses javax.net.ssl, even code that never runs. Shared code
+// only passes these types around, so that servers without TLS link.
+object Tls:
+  private val keepParameters: Any => Unit = _ => ()
+
+/** Whether a TLS listener asks clients for a certificate. */
+enum ClientAuth:
+  /** Don't ask. */
+  case Off
+
+  /** Ask, but accept clients without one. A certificate that is sent must be
+    * valid. The application decides what to do with it, see
+    * [[Request.tlsSession]].
+    */
+  case Requested
+
+  /** Refuse clients without a valid certificate (the handshake fails). */
+  case Required
 
 /** Limits and defaults that protect the server from misbehaving clients.
   *
@@ -125,12 +170,12 @@ class HttpServer(
         terminated.countDown()
         throw e
     live.set(acceptors.size)
-    acceptThreads = acceptors.map: a =>
-      Platform.startThread(s"httpd-accept-${a.localAddress}")(acceptLoop(a))
+    acceptThreads = acceptors.zip(listeners).map: (a, l) =>
+      Platform.startThread(s"httpd-accept-${a.localAddress}")(acceptLoop(a, l.tls))
 
   private def bind(l: Listener): ListeningSocket = l match
-    case Listener.Tcp(host, port, backlog) => Platform.listenTcp(host, port, backlog)
-    case Listener.Unix(path, backlog) =>
+    case Listener.Tcp(host, port, backlog, _) => Platform.listenTcp(host, port, backlog)
+    case Listener.Unix(path, backlog, _) =>
       removeStaleSocket(path)
       val a = Platform.listenUnix(path, backlog)
       socketFiles :+= path
@@ -161,7 +206,7 @@ class HttpServer(
     */
   def boundAddresses: Seq[SocketAddress] = acceptors.map(_.localAddress)
 
-  private def acceptLoop(acceptor: ListeningSocket): Unit =
+  private def acceptLoop(acceptor: ListeningSocket, tls: Option[Tls]): Unit =
     try
       while !stopping do
         permits.acquire()
@@ -175,7 +220,7 @@ class HttpServer(
                 Thread.sleep(10) // e.g. out of file descriptors; don't spin
               null
         if socket != null then
-          val c = Connection(socket, handler, config, watchdog, () => stopping)
+          val c = Connection(socket, tls, handler, config, watchdog, () => stopping)
           connections.add(c)
           live.incrementAndGet()
           Platform.startThread("httpd-connection"):

@@ -429,6 +429,33 @@ object ServerTest extends TestSuite:
 
       def readN(c: Client, n: Int) = new String(c.in.readNBytes(n), ISO_8859_1)
 
+      test("half-close is bounded by the write timeout"):
+        // with TLS, half-closing writes close_notify, which blocks if the
+        // client doesn't read
+        val released = new java.util.concurrent.CountDownLatch(1)
+        val guard = IoGuard("write", () => released.countDown())
+        val watchdog = Watchdog(5.millis)
+        watchdog.register(guard)
+        try
+          val tunnel = ServerTunnel(
+            BufferedInput(TestSockets.input(java.io.ByteArrayInputStream(Array.emptyByteArray))),
+            ConnectionOutput(ResponseTest.Sink(), guard),
+            guard,
+            Duration.Inf,
+            100.millis,
+            () => released.await(),
+            () => (),
+            _ => ()
+          )
+          // on a thread: without the bound, close() never returns
+          val result = java.util.concurrent.LinkedBlockingQueue[Any]()
+          Thread.ofVirtual().start: () =>
+            result.put(try tunnel.out.close() catch case e: Throwable => e)
+          assert(result.poll(3, java.util.concurrent.TimeUnit.SECONDS).isInstanceOf[SocketTimeoutException])
+        finally
+          released.countDown()
+          watchdog.stop()
+
       test("upgrade"):
         withServer(echoTunnel): server =>
           val c = Client(server.port)

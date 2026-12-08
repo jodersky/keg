@@ -111,10 +111,6 @@ object HttpdTransportTest extends TestSuite:
       withTransport(_ => throw RuntimeException("boom")): port =>
         assert(send(port, "/").statusCode == 500)
 
-    test("https not supported"):
-      assertThrows[UnsupportedOperationException]:
-        HttpdTransport.init(Seq(Listener.Https("127.0.0.1", 0, null, null)), _ => Response[Data]("x"))
-
     test("cookie format"):
       val c = Cookie("a", "b", domain = "x.com", expires = java.time.Instant.ofEpochSecond(0), secure = true, sameSite = null)
       assert(Cookie.toHeaderValue(c) == "a=b; Domain=x.com; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure")

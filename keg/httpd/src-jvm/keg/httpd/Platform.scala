@@ -33,6 +33,22 @@ private[httpd] object Platform:
         throw e
     ChannelListener(ch, tcp = false)
 
+  /** Wrap `socket` in TLS, as a server, and do the handshake. */
+  def startTls(socket: StreamSocket, tls: Tls): (StreamSocket, Option[javax.net.ssl.SSLSession]) =
+    val engine = tls.context.createSSLEngine()
+    engine.setUseClientMode(false)
+    val params = engine.getSSLParameters
+    tls.clientAuth match
+      case ClientAuth.Off => ()
+      case ClientAuth.Requested => params.setWantClientAuth(true)
+      case ClientAuth.Required => params.setNeedClientAuth(true)
+    params.setApplicationProtocols(Array("http/1.1"))
+    tls.configure(params)
+    engine.setSSLParameters(params)
+    val s = TlsSocket(socket, engine)
+    val session = s.handshake()
+    (s, Some(session))
+
   /** Connect to a Unix domain socket. */
   def connectUnix(path: Path): StreamSocket = ChannelSocket(SocketChannel.open(UnixDomainSocketAddress.of(path)))
 

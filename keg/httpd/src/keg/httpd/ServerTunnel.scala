@@ -81,4 +81,7 @@ private[httpd] final class ServerTunnel(
       if !closed then
         timed(output.flush())
         closed = true
-        shutdownOutput()
+        // with TLS, half-closing sends close_notify, which blocks too if the
+        // client doesn't read
+        writeGuard.setTimeout(writeTimeoutValue)
+        writeGuard.guard(0)(shutdownOutput())

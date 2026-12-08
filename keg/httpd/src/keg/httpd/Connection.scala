@@ -3,11 +3,13 @@ package keg.httpd
 import java.io.{EOFException, IOException}
 import java.lang.System.Logger.Level
 import java.net.{SocketAddress, SocketTimeoutException}
+import scala.concurrent.duration.*
 import scala.util.control.NonFatal
 
 /** One client connection, served on its own (virtual) thread.
   *
   * Requests are read and handled one after another. Each phase is bounded:
+  *   - the TLS handshake: `headerTimeout` (a deadline)
   *   - waiting for a request: `idleTimeout`
   *   - reading the request line and headers: `headerTimeout` (a deadline)
   *   - reading the body: chosen by the handler, see [[Request.body]]
@@ -18,6 +20,7 @@ import scala.util.control.NonFatal
   */
 private[httpd] final class Connection(
   socket: StreamSocket,
+  tls: Option[Tls],
   handler: (Request, Response) => Unit,
   config: ServerConfig,
   watchdog: Watchdog,
@@ -26,6 +29,8 @@ private[httpd] final class Connection(
   import Connection.*
 
   @volatile private var idle = false
+  // the socket requests and responses go through: `socket`, or TLS over it
+  @volatile private var io: StreamSocket = socket
   @volatile private var thread: Thread | Null = null
 
   // A read timeout only shuts down input, so that 408 can still be sent. A
@@ -39,11 +44,12 @@ private[httpd] final class Connection(
   private var hooks = List.empty[() => Unit]
   private var shutDown = false
 
-  /** Called when the server stops gracefully: close the connection if it is
+  /** Called when the server stops gracefully: end the connection if it is
     * waiting for a request, and run the shutdown hooks of a tunnel.
     */
   def shutdown(): Unit =
-    if idle then close()
+    // the connection's thread then ends it, as after an idle timeout
+    if idle then shutdownInput()
     val hs = synchronized:
       shutDown = true
       val hs = hooks
@@ -68,7 +74,7 @@ private[httpd] final class Connection(
     if t != null then t.interrupt()
 
   private def shutdownInput(): Unit =
-    try socket.shutdownInput()
+    try io.shutdownInput()
     catch case _: IOException => close()
 
   private def close(): Unit =
@@ -84,14 +90,40 @@ private[httpd] final class Connection(
       case e: IOException => log.log(Level.DEBUG, "connection error", e)
       case _: InterruptedException => () // killed
     finally
+      if io ne socket then closeTls()
       watchdog.unregister(readGuard)
       watchdog.unregister(writeGuard)
       close()
 
+  /** Send TLS's close_notify, so that the client can tell the end of the
+    * connection from a truncation by an attacker (it matters for responses
+    * whose body ends with the connection). Best effort, and bounded: the
+    * client may not read.
+    */
+  private def closeTls(): Unit =
+    writeGuard.setMinRate(DataRate.Off)
+    writeGuard.setDeadline(System.nanoTime() + CloseNotifyTimeout.toNanos)
+    try writeGuard.guard(0)(io.shutdownOutput())
+    catch case _: IOException => ()
+
   private def serve(): Unit =
     val remote = socket.remoteAddress
-    val in = BufferedInput(socket, readGuard)
-    val out = ConnectionOutput(socket, writeGuard)
+    val (tlsIo, session) = tls match
+      case None => (socket, None)
+      case Some(t) =>
+        // the write guard closes the connection when it expires, which also
+        // ends a blocked read
+        writeGuard.setDeadline(System.nanoTime() + headerTimeoutNanos)
+        try writeGuard.guard(0)(Platform.startTls(socket, t))
+        catch
+          case e: IOException =>
+            log.log(Level.DEBUG, s"TLS handshake with $remote failed", e)
+            return
+        finally writeGuard.clearDeadline()
+    io = tlsIo
+    // TLS: room for a whole record, which is then decrypted in place
+    val in = BufferedInput(io, readGuard, bufferSize = if tls.isDefined then 17 * 1024 else 8192)
+    val out = ConnectionOutput(io, writeGuard)
     val parser = HeadParser(config.maxRequestLineSize, config.maxHeaderSize, config.maxHeaderCount)
 
     /** Respond to a request that couldn't be parsed. Best effort. */
@@ -130,7 +162,7 @@ private[httpd] final class Connection(
           case _: EOFException => return
       if head == null then return
 
-      keepAlive = exchange(head, in, out, parser, remote)
+      keepAlive = exchange(head, in, out, parser, remote, session)
 
   /** Handle one request.
     *
@@ -141,7 +173,8 @@ private[httpd] final class Connection(
     in: BufferedInput,
     out: ConnectionOutput,
     parser: HeadParser,
-    remote: SocketAddress
+    remote: SocketAddress,
+    session: Option[javax.net.ssl.SSLSession]
   ): Boolean =
     var req: ServerRequest | Null = null
     val tunnels = new ServerResponse.TunnelSupport:
@@ -155,7 +188,7 @@ private[httpd] final class Connection(
         config.idleTimeout,
         config.writeTimeout,
         () =>
-          try socket.shutdownOutput()
+          try io.shutdownOutput()
           catch case _: IOException => (),
         () => close(),
         register
@@ -179,7 +212,7 @@ private[httpd] final class Connection(
       config.bodyTimeout,
       config.minBodyRate,
       remote,
-      None,
+      session,
       () => res.sendContinue()
     )
 
@@ -207,3 +240,6 @@ private[httpd] final class Connection(
 
 private[httpd] object Connection:
   val log: System.Logger = System.getLogger("keg.httpd")
+
+  /** How long sending close_notify may take. */
+  val CloseNotifyTimeout: FiniteDuration = 1.second

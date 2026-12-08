@@ -108,19 +108,26 @@ class HttpdTransport(
     fn,
     listeners.map:
       case Listener.Http(host, port) => h.Listener.Tcp(host, port)
-      case _: Listener.Https =>
-        throw UnsupportedOperationException("HTTPS is not supported by the httpd transport yet")
+      case Listener.Https(host, port, key, cert, clientCa) =>
+        val tls = h.Tls(
+          Ssl.mkSslContext(key, cert, clientCa),
+          // the application decides what a missing certificate means
+          if clientCa.isDefined then h.ClientAuth.Requested else h.ClientAuth.Off
+        )
+        h.Listener.Tcp(host, port, tls = Some(tls))
   )
 
   def start(): Unit = server.start()
 
   def getListeners: Seq[Listener] =
-    server.boundAddresses.collect:
-      case address: java.net.InetSocketAddress =>
+    server.boundAddresses.zip(listeners).collect:
+      case (address: java.net.InetSocketAddress, listener) =>
         val host = address.getAddress match
           case ipv6: java.net.Inet6Address => HttpdTransport.compactIpv6(ipv6)
           case other => other.getHostAddress
-        Listener.Http(host, address.getPort)
+        listener match
+          case https: Listener.Https => https.copy(host = host, port = address.getPort)
+          case _ => Listener.Http(host, address.getPort)
 
   def stop(): Unit = server.stop()
 
