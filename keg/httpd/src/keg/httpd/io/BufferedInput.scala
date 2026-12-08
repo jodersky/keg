@@ -17,7 +17,7 @@ package io
 private[httpd] final class BufferedInput(
   in: StreamSocket,
   guard: IoGuard = IoGuard.unchecked("read"),
-  bufferSize: Int = 8192
+  bufferSize: Int = BufferedInput.DefaultSize
 ):
   private val buf = new Array[Byte](bufferSize)
   private var pos = 0
@@ -65,10 +65,22 @@ private[httpd] final class BufferedInput(
     */
   def read(dst: Array[Byte], off: Int, len: Int): Int =
     if len == 0 then return 0
+    if pos == lim && len >= buf.length then return readDirect(dst, off, len)
     if pos == lim && fill() <= 0 then return -1
     val n = math.min(len, lim - pos)
     System.arraycopy(buf, pos, dst, off, n)
     pos += n
+    n
+
+  /** A large read with nothing buffered: straight into `dst`, so that the
+    * buffer can be small without costing more reads for large bodies.
+    */
+  private def readDirect(dst: Array[Byte], off: Int, len: Int): Int =
+    var n = 0
+    while n == 0 do
+      if !hasDeadline && idleNanos > 0 then guard.setDeadline(System.nanoTime() + idleNanos)
+      n = closed(guard.guard(0)(in.read(dst, off, len)))
+    if n > 0 then guard.transferred(n)
     n
 
   private def fill(): Int =
@@ -82,3 +94,9 @@ private[httpd] final class BufferedInput(
       lim = n
       guard.transferred(n)
     n
+
+private[httpd] object BufferedInput:
+  /** Room for most request heads. Each connection has one, idle or not; large
+    * reads bypass it.
+    */
+  final val DefaultSize = 4096

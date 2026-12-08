@@ -160,7 +160,10 @@ private[httpd] final class ConnectionOutput(
     n
 
 private[httpd] object ConnectionOutput:
-  final val DefaultSize = 16 * 1024
+  /** Gathers small writes (a head, a small body). Each connection has one,
+    * idle or not; larger writes go out without it, see [[gather]].
+    */
+  final val DefaultSize = 4096
 
 /** Run a socket operation; a failure other than a timeout means the
   * connection is gone (closed by the client, reset).

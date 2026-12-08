@@ -122,7 +122,7 @@ private[httpd] final class Connection(
         finally writeGuard.clearDeadline()
     io = tlsIo
     // TLS: room for a whole record, which is then decrypted in place
-    val in = BufferedInput(io, readGuard, bufferSize = if tls.isDefined then 17 * 1024 else 8192)
+    val in = BufferedInput(io, readGuard, bufferSize = if tls.isDefined then 17 * 1024 else BufferedInput.DefaultSize)
     val out = ConnectionOutput(io, writeGuard)
 
     val http2 =
