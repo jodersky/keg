@@ -151,7 +151,7 @@ case class Http2Config(
   require(streamWindowSize >= 65535, "streamWindowSize must be at least 65535")
   require(connectionWindowSize >= 65535, "connectionWindowSize must be at least 65535")
 
-/** A low-level HTTP/1.1 server.
+/** A low-level HTTP/1.1 and HTTP/2 server.
   *
   * This server implementation is focused on efficiency and safety. It deals
   * with sockets, parses bytes into low-level HTTP elements, and makes sure
@@ -168,10 +168,9 @@ case class Http2Config(
   * (SIGTERM, e.g. from systemd), stop it in a shutdown hook:
   * {{{
   * server.start()
-  * Runtime.getRuntime.addShutdownHook(Thread(() =>
+  * sys.addShutdownHook:
   *   server.stop()
   *   server.awaitTermination() // the process exits when the hook returns
-  * ))
   * }}}
   * If stopping takes too long, it's up to the supervisor to kill the process.
   *
