@@ -70,6 +70,14 @@ private[httpd] object Http2:
     */
   val PrefaceRest: Array[Byte] = "SM\r\n\r\n".getBytes(ISO_8859_1)
 
+  /** A GOAWAY frame, for a connection that failed before it started. */
+  def goAwayFrame(code: Int): Array[Byte] =
+    val f = new Array[Byte](Frame.HeaderSize + 8)
+    f(2) = 8
+    f(3) = Frame.GoAway
+    f(Frame.HeaderSize + 7) = code.toByte
+    f
+
   /** Headers that only make sense for one HTTP/1.1 connection (RFC 9113
     * §8.2.2): a request with them is malformed, and they are left out of
     * responses.

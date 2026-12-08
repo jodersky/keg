@@ -126,7 +126,15 @@ private[httpd] final class Connection(
     val out = ConnectionOutput(io, writeGuard)
 
     val http2 =
-      if alpn == "h2" then expect(in, Http2.Preface) // the client starts with it
+      if alpn == "h2" then
+        // the client starts with the preface
+        val ok = expect(in, Http2.Preface)
+        if !ok then
+          try
+            out.write(Http2.goAwayFrame(keg.httpd.http2.ErrorCode.ProtocolError))
+            out.flush()
+          catch case _: IOException => ()
+        ok
       else
         val h1 = Http1Connection(
           in, out, writeGuard, handler, config, remote, session, stopping,

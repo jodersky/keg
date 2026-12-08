@@ -234,6 +234,8 @@ private[httpd] final class Http2Connection(
           if !recentlyReset.contains(id) then reset = StreamClosed
         case s if s.reset =>
           credit = length
+          // after the client's RST_STREAM, an error; after ours, ignored (§5.1)
+          if s.peerReset then reset = StreamClosed
         case s if s.remoteClosed =>
           credit = length
           reset = StreamClosed
@@ -330,7 +332,8 @@ private[httpd] final class Http2Connection(
   private def onTrailers(s: Stream, fields: Fields): Unit =
     var error = 0
     withLock:
-      if s.reset then ()
+      if s.reset then
+        if s.peerReset then error = StreamClosed // see onData
       else if s.remoteClosed then error = StreamClosed
       else if !blockEndStream || blockError != 0 then error = ProtocolError
       else
@@ -362,6 +365,7 @@ private[httpd] final class Http2Connection(
         case s =>
           val c = s.discard()
           s.reset = true
+          s.peerReset = true
           s.remoteClosed = true
           s.localClosed = true
           s.cond.signalAll()
@@ -412,8 +416,9 @@ private[httpd] final class Http2Connection(
     if id != 0 then throw Http2Exception(ProtocolError, "GOAWAY on a stream")
     if length < 8 then throw Http2Exception(FrameSizeError, "GOAWAY length")
     readFully(scratch, length)
-    // the client opens no more streams; those in progress finish
-    goAway(NoError, "")
+    spend()
+    // The client opens no more streams. Those in progress finish, and the
+    // connection goes on until the client closes it (or it is idle).
 
   private def onWindowUpdate(id: Int, length: Int): Unit =
     if length != 4 then throw Http2Exception(FrameSizeError, "WINDOW_UPDATE length")
@@ -670,6 +675,7 @@ private[httpd] final class Http2Connection(
     var sendWindow = 0L
     @volatile var localClosed = false
     @volatile var reset = false
+    var peerReset = false // by the client
 
     private def wake(): Unit = withLock(cond.signalAll())
 

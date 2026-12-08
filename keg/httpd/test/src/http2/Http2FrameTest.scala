@@ -452,6 +452,27 @@ object Http2FrameTest extends TestSuite:
             assert(server.awaitTermination(5.seconds))
           finally server.kill()
 
+    test("the client's GOAWAY"):
+      // the connection goes on: it only means no new streams
+      withH2(): server =>
+        val c = Client(server.port)
+        c.frame(GoAway, 0, 0, new Array[Byte](8))
+        val payload = "goingawy".getBytes(ISO_8859_1)
+        c.frame(Ping, 0, 0, payload)
+        val f = c.next()
+        assert(f.tpe == Ping && f.has(Ack))
+
+    test("frames after the client's RST_STREAM"):
+      val release = new CountDownLatch(1)
+      val handler: (Request, Response) => Unit = (_, _) => release.await(10, TimeUnit.SECONDS)
+      withH2(handler): server =>
+        val c = Client(server.port)
+        c.request(1, "POST", end = false)
+        c.frame(RstStream, 0, 1, c.int(Cancel))
+        c.data(1, "late")
+        c.expectReset(1, StreamClosed)
+        release.countDown()
+
     test("ping"):
       withH2(): server =>
         val c = Client(server.port)

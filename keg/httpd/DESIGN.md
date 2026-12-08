@@ -8,6 +8,11 @@ over TLS), with tunnels and websockets (RFC 8441), are implemented, see
 `http2/`. Not yet: an HPACK dynamic table for responses, the cancellation
 signal, gRPC.
 
+Conformance: h2spec 2.6.0 passes all 146 tests over TLS, and 145 in
+cleartext; see `H2specMain` in the tests. The one left, "invalid connection
+preface", can't pass on a port shared with HTTP/1.1: bytes that aren't the
+preface are an HTTP/1.1 request, and a malformed one gets 400.
+
 ## HTTP/2
 
 ### Public API changes
