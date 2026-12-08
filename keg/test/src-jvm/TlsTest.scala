@@ -92,12 +92,6 @@ object TlsTest extends TestSuite:
           assert(response.statusCode == 200)
           assert(response.text() == "Hello, world!")
 
-      test("uhttp"):
-        withServer(serverKey, serverCert, None, keg.transport.uhttp.UhttpTransport): url =>
-          val response = requests.get(s"$url/hello", sslContext = keg.transport.Platform.mkSslContext(serverKey.toNIO, serverCert.toNIO, Some(serverCaCert.toNIO)))
-          assert(response.statusCode == 200)
-          assert(response.text() == "Hello, world!")
-
       test("httpd"):
         withServer(serverKey, serverCert, None, keg.transport.httpd.HttpdTransport): url =>
           val response = requests.get(s"$url/hello", sslContext = keg.transport.Platform.mkSslContext(serverKey.toNIO, serverCert.toNIO, Some(serverCaCert.toNIO)))
@@ -114,9 +108,6 @@ object TlsTest extends TestSuite:
       test("undertow"):
         testValid(keg.transport.UndertowTransport)
 
-      test("uhttp"):
-        testValid(keg.transport.uhttp.UhttpTransport)
-
       test("httpd"):
         testValid(keg.transport.httpd.HttpdTransport)
 
@@ -130,9 +121,6 @@ object TlsTest extends TestSuite:
 
       test("undertow"):
         testValid(keg.transport.UndertowTransport)
-
-      test("uhttp"):
-        testValid(keg.transport.uhttp.UhttpTransport)
 
       test("httpd"):
         testValid(keg.transport.httpd.HttpdTransport)
@@ -151,9 +139,6 @@ object TlsTest extends TestSuite:
       test("undertow"):
         testAltNames(keg.transport.UndertowTransport)
 
-      test("uhttp"):
-        testAltNames(keg.transport.uhttp.UhttpTransport)
-
       test("httpd"):
         testAltNames(keg.transport.httpd.HttpdTransport)
 
@@ -165,9 +150,6 @@ object TlsTest extends TestSuite:
 
       test("undertow"):
         testInvalid(keg.transport.UndertowTransport)
-
-      test("uhttp"):
-        testInvalid(keg.transport.uhttp.UhttpTransport)
 
       test("httpd"):
         testInvalid(keg.transport.httpd.HttpdTransport)

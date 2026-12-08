@@ -7,9 +7,7 @@ case class Target(name: String, platform: String, transport: String)
 
 val targets = Seq(
   Target("jvm-undertow", "jvm", "undertow"),
-  Target("jvm-uhttp", "jvm", "uhttp"),
   Target("jvm-httpd", "jvm", "httpd"),
-  Target("native-uhttp", "native", "uhttp"),
   Target("native-httpd", "native", "httpd")
 )
 

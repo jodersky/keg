@@ -1637,7 +1637,7 @@ Keg is structured in such a way that the transport for a keg server can be
 swapped out. Or, put differently, you can essentially think of keg as being a
 large wrapper around a transport, which does that actual request handling.
 
-Out-of-the-box, keg comes with three transports:
+Out-of-the-box, keg comes with two transports:
 
 1. `keg.transport.httpd.HttpdTransport`, based on httpd, an HTTP/1.1
    server written for keg: blocking I/O with a (virtual) thread per
@@ -1652,26 +1652,20 @@ Out-of-the-box, keg comes with three transports:
    however, it does not work with ScalaNative and also has issues when built
    as a GraalVM native image.
 
-1. `keg.transport.uhttp.UhttpTransport`, based on an experimental pure-scala
-   HTTP server written from scratch. This webserver is minimal, doesn't
-   implement advanced features such as websockets, and is probably not
-   spec-compliant (web clients should be tolerant). It is available under
-   scala native.
-
 Here is a more detailed comparison of the transports:
 
-| feature    | HttpdTransport | UndertowTransport | UhttpTransport |
-|------------|----------------|-------------------|----------------|
-| HTTP/1.1   | yes            | yes               | yes            |
-| HTTP/2.0   | no             | yes               | no             |
-| HTTPS      | only on JVM    | yes               | only on JVM    |
-| websockets | yes            | yes               | no             |
-| JVM        | yes            | yes               | yes            |
-| native     | yes            | no                | yes            |
+| feature    | HttpdTransport | UndertowTransport |
+|------------|----------------|-------------------|
+| HTTP/1.1   | yes            | yes               |
+| HTTP/2.0   | no             | yes               |
+| HTTPS      | only on JVM    | yes               |
+| websockets | yes            | yes               |
+| JVM        | yes            | yes               |
+| native     | yes            | no                |
 
 You can switch out the transport simply by passing it as an argument to
-`keg.Server`. For example, here we explicitly tell keg to use the Uhttp
-server, regardless of platform:
+`keg.Server`. For example, here we explicitly tell keg to use httpd (on the
+JVM, `keg.transport.UndertowTransport` works the same way):
 
 ```scala
 @keg.get("/hello")
@@ -1682,7 +1676,7 @@ val routes = keg.routes()
 
 val server = keg.Server(
   routes,
-  transport = keg.transport.uhttp.UhttpTransport
+  transport = keg.transport.httpd.HttpdTransport
 )
 ```
 

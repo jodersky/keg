@@ -99,7 +99,7 @@ object keg extends Module:
     )
     object test extends ScalaNativeTests with KegTestModule
 
-  // As of now we don't have a good way to actually test uhttp in scalanative
+  // As of now we don't have a good way to actually test the server in scalanative
   // with regular unit tests. The problem is that as of this writing there is
   // no good HTTP client for scalanative. Hence, we use this test, where the
   // server is compiled ahead of time with scalanative, and then tested with a

@@ -5,8 +5,8 @@ Macro benchmarks for keg: a real server process, driven over real sockets by
 (and changes to them).
 
 - `server/` is the server under test. It is a small keg app with one endpoint
-  per code path, built for the JVM (undertow or uhttp) and for Scala Native
-  (uhttp).
+  per code path, built for the JVM (httpd or undertow) and for Scala Native
+  (httpd).
 - `runner/` is the orchestrator. For every target, it starts the server as a
   separate process and runs every scenario against it: first a warmup, then
   one measured run per connection count.
@@ -34,7 +34,7 @@ a 10s warmup and 2 × 15s runs each). For a quick check while developing, narrow
 it down:
 
 ```
-./mill loadtest.runner.run --target jvm-uhttp --scenario plaintext --connections 32 --duration 5s --warmup 2s
+./mill loadtest.runner.run --target jvm-httpd --scenario plaintext --connections 32 --duration 5s --warmup 2s
 ```
 
 Run `./mill loadtest.runner.run --help` for all options. The most important
@@ -60,9 +60,8 @@ ones are:
 | target | platform | transport |
 |---|---|---|
 | `jvm-undertow` | JVM | undertow |
-| `jvm-uhttp` | JVM | uhttp |
 | `jvm-httpd` | JVM | httpd |
-| `native-uhttp` | Scala Native | uhttp |
+| `native-httpd` | Scala Native | httpd |
 
 ### Scenarios
 
@@ -133,7 +132,7 @@ load generator:
 
 ```
 ./mill show loadtest.server.jvm.assembly
-java -jar out/loadtest/server/jvm/assembly.dest/out.jar --transport uhttp --port 8080
+java -jar out/loadtest/server/jvm/assembly.dest/out.jar --transport undertow --port 8080
 
 ./mill show loadtest.server.native.nativeLink
 out/loadtest/server/native/nativeLink.dest/out --port 8080

@@ -27,32 +27,6 @@ object ServerTest extends TestSuite:
       finally
         server.stop()
 
-    test("basic uhttp"):
-      val endpoints = Seq(
-        keg.Endpoint(
-          "/hello", Seq("GET"),
-          invoke = (req: keg.Request) =>
-            keg.Response(
-              "Hello, World!"
-            ),
-          meta = keg.EndpointMeta()
-        )
-      )
-
-      val server = keg.Server(
-        endpoints = endpoints,
-        listeners = Seq(keg.transport.Listener.Http("::1", 8081)),
-        transport = keg.transport.uhttp.UhttpTransport
-      )
-      server.start()
-      try
-        val response = requests.get(s"http://[::1]:8081/hello")
-        assert(response.statusCode == 200)
-        assert(response.text() == "Hello, World!")
-      finally
-        server.stop()
-
-
     test("not found"):
       val server = keg.Server(
         endpoints = Seq(),
