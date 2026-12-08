@@ -92,7 +92,7 @@ object keg extends Module:
         moduleDir / "src-jvm",
       )
   object native extends KegNativeModule:
-    def moduleDeps = Seq(keg.util.native, keg.forms.native)
+    def moduleDeps = Seq(keg.util.native, keg.forms.native, keg.httpd.native)
     def mvnDeps = commonDeps ++ Seq(
       thirdparty.nativeCrypto,
       thirdparty.nativeTime

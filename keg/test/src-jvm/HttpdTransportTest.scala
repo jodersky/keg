@@ -164,7 +164,7 @@ object HttpdTransportTest extends TestSuite:
         withTransport(e.handler): port =>
           wsConnect(port)
           val r = e.result().asInstanceOf[(Ws.Event, Ws.CloseStatus)]
-          assert(r._1 == Ws.Closed(Ws.CloseStatus(1006, "aborted")))
+          assert(r._1 == Ws.Closed(Ws.CloseStatus(1006, ""))) // keg reports no reason for 1006
           assert(r._2.code == 1006)
 
       test("not a websocket request"):

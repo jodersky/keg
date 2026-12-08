@@ -477,7 +477,7 @@ def custom() =
 
 ```
 $ curl "http://localhost:8080/custom" -i
-HTTP/1.1 299 Unknown
+HTTP/1.1 299
 ...
 X-Custom-Header: Hello
 ...
@@ -1637,33 +1637,37 @@ Keg is structured in such a way that the transport for a keg server can be
 swapped out. Or, put differently, you can essentially think of keg as being a
 large wrapper around a transport, which does that actual request handling.
 
-Out-of-the-box, keg comes with two transports:
+Out-of-the-box, keg comes with three transports:
+
+1. `keg.transport.httpd.HttpdTransport`, based on httpd, an HTTP/1.1
+   server written for keg: blocking I/O with a (virtual) thread per
+   connection, websockets, and protection against misbehaving clients
+   (timeouts, minimum data rates, size limits). It runs on the JVM and on
+   Scala Native; HTTPS is only available on the JVM.
+
+   This transport is the **default on both platforms**.
 
 1. `keg.transport.UndertowTransport`, based on the Undertow webserver. This
    is a very stable and feature-complete webserver for Java. Unfortunately
    however, it does not work with ScalaNative and also has issues when built
    as a GraalVM native image.
 
-   This transport is the **default when using keg on the JVM**.
-
 1. `keg.transport.uhttp.UhttpTransport`, based on an experimental pure-scala
    HTTP server written from scratch. This webserver is minimal, doesn't
    implement advanced features such as websockets, and is probably not
-   spec-compliant (web clients should be tolerant). It is however available
-   under scala native!
+   spec-compliant (web clients should be tolerant). It is available under
+   scala native.
 
-   This transport is the **default when using keg with scala native**.
+Here is a more detailed comparison of the transports:
 
-Here is a more detailed comparison of both transports:
-
-| feature    | UndertowTransport | UhttpTransport |
-|------------|-------------------|----------------|
-| HTTP/1.1   | yes               | yes            |
-| HTTP/2.0   | yes               | no             |
-| HTTPS      | yes               | only on JVM    |
-| websockets | yes               | no             |
-| JVM        | yes               | yes            |
-| native     | no                | yes            |
+| feature    | HttpdTransport | UndertowTransport | UhttpTransport |
+|------------|----------------|-------------------|----------------|
+| HTTP/1.1   | yes            | yes               | yes            |
+| HTTP/2.0   | no             | yes               | no             |
+| HTTPS      | only on JVM    | yes               | only on JVM    |
+| websockets | yes            | yes               | no             |
+| JVM        | yes            | yes               | yes            |
+| native     | yes            | no                | yes            |
 
 You can switch out the transport simply by passing it as an argument to
 `keg.Server`. For example, here we explicitly tell keg to use the Uhttp

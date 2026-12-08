@@ -1,13 +1,11 @@
 package keg.transport.httpd
 
 import keg.model.{Cookie, Data, RawResponse, Request, Response, WsResponse}
-import keg.transport.{BackendServer, Listener, Ssl, Transport}
+import keg.transport.{BackendServer, Listener, Platform, Transport}
 import keg.httpd as h
 
-/** A transport based on keg's own HTTP/1.1 server (plain sockets and virtual
-  * threads).
-  *
-  * Not supported yet: HTTPS listeners.
+/** A transport based on keg's own HTTP/1.1 server, keg.httpd. HTTPS
+  * listeners are supported on the JVM only.
   */
 object HttpdTransport extends Transport:
   def init(listeners: Seq[Listener], handler: Request => RawResponse): BackendServer =
@@ -67,7 +65,7 @@ class HttpdTransport(
       remoteIp = req.remoteAddress() match
         case a: java.net.InetSocketAddress => a.getAddress
         case _ => java.net.InetAddress.getLoopbackAddress, // only TCP listeners for now
-      clientCertificate = req.tlsSession().flatMap(Ssl.extractClientCert)
+      clientCertificate = Platform.httpdClientCertificate(req)
     )
 
     handler(request) match
@@ -104,17 +102,13 @@ class HttpdTransport(
       case "transfer-encoding" => // chosen by the server
       case _ => res.header(name, value)
 
-  private val server = h.HttpServer(
+  // created on start: HTTPS listeners read their key files
+  private lazy val server = h.HttpServer(
     fn,
     listeners.map:
       case Listener.Http(host, port) => h.Listener.Tcp(host, port)
       case Listener.Https(host, port, key, cert, clientCa) =>
-        val tls = h.Tls(
-          Ssl.mkSslContext(key, cert, clientCa),
-          // the application decides what a missing certificate means
-          if clientCa.isDefined then h.ClientAuth.Requested else h.ClientAuth.Off
-        )
-        h.Listener.Tcp(host, port, tls = Some(tls))
+        h.Listener.Tcp(host, port, tls = Some(Platform.httpdTls(key, cert, clientCa)))
   )
 
   def start(): Unit = server.start()

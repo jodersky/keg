@@ -3,6 +3,7 @@ package keg.transport.httpd
 import keg.httpd as h
 import keg.httpd.websocket.{WebSocket, WsMessage, WsOptions, WsSession}
 import keg.model.{Ws, WsConnection, WsResponse}
+import keg.transport.Platform
 
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.locks.ReentrantLock
@@ -63,8 +64,8 @@ private[httpd] object HttpdWs:
     private var state = State.Open
 
     def start(): Unit =
-      Thread.ofVirtual().name("keg-ws-writer").start(() => writeLoop())
-      Thread.ofVirtual().name("keg-ws-watcher").start: () =>
+      Platform.startThread("keg-ws-writer")(writeLoop())
+      Platform.startThread("keg-ws-watcher"):
         session.awaitClose()
         ended()
 
@@ -97,7 +98,9 @@ private[httpd] object HttpdWs:
         case WsMessage.Shutdown =>
           close(Ws.CloseStatus.GoingAway, "")
           receive()
-        case WsMessage.Closed(code, reason) => Ws.Closed(Ws.CloseStatus(code, reason))
+        case c: WsMessage.Closed =>
+          ended() // so that a send right after this fails, as documented
+          Ws.Closed(status(c))
 
     def close(code: Int, reason: String): Unit =
       require(Ws.CloseStatus.isSendable(code), s"close code $code may not be sent")
@@ -114,7 +117,7 @@ private[httpd] object HttpdWs:
           notEmpty.signal()
           // httpd times out the handshake once our Close frame is sent; this
           // covers a peer too slow to receive the queued messages before it
-          Thread.ofVirtual().start: () =>
+          Platform.startThread("keg-ws-close-timeout"):
             if session.awaitClose(settings.closeTimeout).isEmpty then session.abort()
       finally lock.unlock()
 
@@ -131,7 +134,10 @@ private[httpd] object HttpdWs:
     def awaitClose(timeout: FiniteDuration): Option[Ws.CloseStatus] =
       session.awaitClose(timeout).map(status)
 
-    private def status(c: WsMessage.Closed) = Ws.CloseStatus(c.code, c.reason)
+    // httpd explains abnormal ends (1006) in the reason ("aborted", "close
+    // timeout"...); keg reports them without one
+    private def status(c: WsMessage.Closed) =
+      Ws.CloseStatus(c.code, if c.code == Ws.CloseStatus.Abnormal then "" else c.reason)
 
     /** Consume messages until the session is over. */
     def drain(): Unit =

@@ -60,7 +60,7 @@ def custom() =
 //snippet:end
 /* usage snippet
 $ curl "http://localhost:8080/custom" -i
-HTTP/1.1 299 Unknown
+HTTP/1.1 299
 ...
 X-Custom-Header: Hello
 ...

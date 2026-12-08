@@ -9,7 +9,8 @@ val targets = Seq(
   Target("jvm-undertow", "jvm", "undertow"),
   Target("jvm-uhttp", "jvm", "uhttp"),
   Target("jvm-httpd", "jvm", "httpd"),
-  Target("native-uhttp", "native", "uhttp")
+  Target("native-uhttp", "native", "uhttp"),
+  Target("native-httpd", "native", "httpd")
 )
 
 /** A request which is sent repeatedly to the server under test. */
