@@ -3,7 +3,7 @@
 Whole servers under load, over real sockets, to answer:
 
 1. **throughput**: how many requests per second bare httpd, Undertow and
-   Netty serve at 1, 16, 256, 1024 and 4096 connections, at what latency,
+   Netty (and optionally Helidon) serve at 1, 16, 256, 1024 and 4096 connections, at what latency,
    and with how much CPU and memory;
 2. **connections**: how httpd (and the others, for reference) copes with
    10k to 50k open connections;
@@ -19,6 +19,9 @@ The JMH micro benchmarks are in `../jmh`.
   --port N` and prints `listening on ...` once it accepts connections:
   - `httpd`: bare httpd, a virtual thread per connection and per HTTP/2 stream.
     It also implements keg's feature endpoints by hand, to compare with keg.
+  - `helidon`: Helidon's web server (4.x, formerly Níma), built like httpd:
+    a virtual thread per connection and per HTTP/2 stream, blocking handlers.
+    Helidon's defaults.
   - `undertow`: trivial handlers on the IO threads, request bodies read
     asynchronously, blocking work dispatched to the worker pool. Undertow's
     default thread counts.
@@ -27,7 +30,7 @@ The JMH micro benchmarks are in `../jmh`.
   - `keg`: keg on httpd, endpoints written as an application would.
 
   Each server is used the way it is meant to be, rather than all in the same
-  way. Undertow and Netty serve HTTP/2 with prior knowledge, as httpd does.
+  way. Helidon, Undertow and Netty serve HTTP/2 with prior knowledge, as httpd does.
 - `run.py`: the runner. Python 3.9+, standard library only. It starts each
   server, drives it with the clients, samples the server process and writes
   the results.

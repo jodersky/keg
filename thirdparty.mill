@@ -8,6 +8,8 @@ object thirdparty:
   val caffeine = mvn"com.github.ben-manes.caffeine:caffeine:3.1.8"
   val clip = mvn"io.crashbox::clip::0.2.3"
   val geny = mvn"com.lihaoyi::geny::1.1.1"
+  val helidonWebserver = mvn"io.helidon.webserver:helidon-webserver:4.5.7" // load tests only
+  val helidonHttp2 = mvn"io.helidon.webserver:helidon-webserver-http2:4.5.7" // load tests only
   val jbossThreads = mvn"org.jboss.threads:jboss-threads:3.9.2" // upgrade undertow's transitive dependency to something which won't give unsafe warnings!
   val nativeCrypto = mvn"com.github.lolgab::scala-native-crypto::0.3.0"
   val nativeTime = mvn"io.github.cquiroz::scala-java-time::2.6.0"

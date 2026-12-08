@@ -56,6 +56,7 @@ SUPPORTED = {
     "keg": set(ENDPOINTS),
     "undertow": COMMON,
     "netty": COMMON,
+    "helidon": COMMON,
 }
 
 SUITES = {

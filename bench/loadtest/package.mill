@@ -3,7 +3,7 @@ package build.bench.loadtest
 import mill.*
 import mill.scalalib.*
 
-// The servers under test, in one jar: bare httpd, Undertow and Netty, and keg
+// The servers under test, in one jar: bare httpd, Helidon, Undertow and Netty, and keg
 // on httpd. The load tests themselves are driven by `run.py`, see readme.md.
 //
 //   ./mill show bench.loadtest.assembly
@@ -17,5 +17,16 @@ object `package` extends ScalaModule:
     build.thirdparty.jbossThreads,
     build.thirdparty.nettyHttp,
     build.thirdparty.nettyHttp2,
-    build.thirdparty.nettyEpoll
+    build.thirdparty.nettyEpoll,
+    build.thirdparty.helidonWebserver,
+    build.thirdparty.helidonHttp2
   )
+
+  // Helidon finds its modules (e.g. HTTP/2) through service files and a
+  // manifest in each of its jars: concatenate them rather than keep one; and
+  // keep the jar a plain zip, which Helidon scans
+  def assemblyRules = super.assemblyRules ++ Seq(
+    mill.scalalib.Assembly.Rule.AppendPattern("META-INF/services/.*", "\n"),
+    mill.scalalib.Assembly.Rule.Append("META-INF/helidon/manifest", "\n")
+  )
+  def prependShellScript = ""

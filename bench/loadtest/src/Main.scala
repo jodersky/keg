@@ -45,5 +45,6 @@ val Servers: Map[String, Config => Unit] = Map(
   "httpd" -> Httpd.start,
   "undertow" -> UndertowServer.start,
   "netty" -> NettyServer.start,
+  "helidon" -> HelidonServer.start,
   "keg" -> KegServer.start
 )
