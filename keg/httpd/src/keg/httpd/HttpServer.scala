@@ -10,8 +10,11 @@ import scala.concurrent.duration.*
 
 /** An address to listen on.
   *
-  * `backlog` is the maximum length of the queue of pending connections. 0 uses
-  * the OS default. With `tls`, connections are encrypted (HTTPS).
+  * `backlog` is the maximum length of the queue of pending connections. 0, the
+  * default, uses the system's maximum (`net.core.somaxconn` on Linux): when
+  * many clients connect at once, connections that don't fit in the queue are
+  * retried by the client after a second or more. With `tls`, connections are
+  * encrypted (HTTPS).
   */
 enum Listener:
   /** A TCP socket. Port 0 picks a free port, see [[HttpServer.boundAddresses]]. */
@@ -194,12 +197,19 @@ class HttpServer(
       Platform.startThread(s"httpd-accept-${a.localAddress}")(acceptLoop(a, l.tls))
 
   private def bind(l: Listener): ListeningSocket = l match
-    case Listener.Tcp(host, port, backlog, _) => Platform.listenTcp(host, port, backlog)
+    case Listener.Tcp(host, port, backlog, _) => Platform.listenTcp(host, port, queueLength(backlog))
     case Listener.Unix(path, backlog, _) =>
       removeStaleSocket(path)
-      val a = Platform.listenUnix(path, backlog)
+      val a = Platform.listenUnix(path, queueLength(backlog))
       socketFiles :+= path
       a
+
+  /** The system caps the length at its maximum, so asking for the largest
+    * length gets the maximum (on Windows, it is the value that asks for it).
+    * The JVM would otherwise use 50, too few when many clients connect at once.
+    */
+  private def queueLength(backlog: Int): Int =
+    if backlog > 0 then backlog else Int.MaxValue
 
   /** Delete the file at `path` if it is a socket that nobody listens on. */
   private def removeStaleSocket(path: Path): Unit =

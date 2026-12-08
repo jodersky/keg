@@ -98,7 +98,7 @@ private[httpd] object Platform:
   private def bindAndListen(fd: CInt, addr: Ptr[sockaddr], len: socklen_t, backlog: Int, what: String): Unit =
     if socket.bind(fd, addr, len) < 0 then
       throw new BindException(s"$what: ${lastError()}")
-    check(socket.listen(fd, if backlog > 0 then backlog else socket.SOMAXCONN), "listen")
+    check(socket.listen(fd, backlog), "listen")
 
   private def lastError(): String = fromCString(strerror(errno))
 
