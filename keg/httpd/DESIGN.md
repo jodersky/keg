@@ -43,6 +43,10 @@ and the handshake in `accept` change; the session runs on the tunnel as is.
   dispatches them to streams; frame writes are serialized under a lock (HPACK
   encoder state depends on the order frames are sent); each stream runs the
   handler on its own virtual thread.
+- Flush combining: a writer that finds others waiting for the lock leaves
+  its frames buffered, and the last one sends them all in one write. With
+  many streams on a connection, this is what makes HTTP/2 fast: one write
+  per response made each writer wait for the others' system calls.
 - Flow control is blocking: a request body `read()` waits on its stream's
   buffer (WINDOW_UPDATE is sent as the application consumes); a response
   `write()` blocks while the stream or connection window is exhausted. The

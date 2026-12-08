@@ -579,12 +579,22 @@ private[httpd] final class Http2Connection(
   /** Write frames and flush them, excluding other writers. */
   private inline def writing(inline f: Unit): Unit =
     writeLock.lock()
+    var ok = false
     try
       f
-      writeGuard.setTimeout(config.writeTimeout)
-      writeGuard.setMinRate(DataRate.Off)
-      out.flush()
-    finally writeLock.unlock()
+      ok = true
+    finally
+      // Flush combining: when other writers wait for the lock, the frames
+      // stay buffered, and the last writer sends them all in one write. Every
+      // writer goes through here, and waits uninterruptibly: nothing is left
+      // behind, even if `f` failed.
+      try
+        if !writeLock.hasQueuedThreads then
+          writeGuard.setTimeout(config.writeTimeout)
+          writeGuard.setMinRate(DataRate.Off)
+          out.flush()
+      catch case _: IOException if !ok => () // f's failure is the one to report
+      finally writeLock.unlock()
 
   /** Put a frame in the output buffer. Under `writeLock`. */
   private def writeFrame(tpe: Int, flags: Int, id: Int, b: Array[Byte] | Null, off: Int, len: Int): Unit =
@@ -879,8 +889,14 @@ private[httpd] final class Http2Connection(
     private var head: ResponseHead | Null = null // not yet sent
     private var length = -1L
     private var bodyAllowed = true
-    private val buf = new Array[Byte](DefaultMaxSize)
+    // allocated as needed: most responses are small
+    private var buf = EmptyBytes
     private var pos = 0
+
+    /** Room for `n` bytes in `buf`, up to DefaultMaxSize. */
+    private def ensure(n: Int): Unit =
+      if n > buf.length then
+        buf = java.util.Arrays.copyOf(buf, math.min(DefaultMaxSize, math.max(n, math.max(2 * buf.length, 512))))
 
     def headSent: Boolean = _headSent
     def keepAlive: Boolean = true
@@ -921,17 +937,20 @@ private[httpd] final class Http2Connection(
     // --- body ---
 
     def write(b: Array[Byte], off: Int, len: Int): Unit =
-      if len <= buf.length - pos then
+      if len <= DefaultMaxSize - pos then
+        ensure(pos + len)
         System.arraycopy(b, off, buf, pos, len)
         pos += len
       else
         send(false)
-        if len <= buf.length then
+        if len <= DefaultMaxSize then
+          ensure(len)
           System.arraycopy(b, off, buf, 0, len)
           pos = len
         else sendData(b, off, len, false)
 
     def transferFrom(in: InputStream, max: Long): Long =
+      ensure(DefaultMaxSize)
       var total = 0L
       var done = false
       while !done && total < max do
@@ -944,6 +963,7 @@ private[httpd] final class Http2Connection(
       total
 
     def transferFile(file: FileChannel, position: Long, count: Long): Unit =
+      ensure(DefaultMaxSize)
       var p = position
       val end = position + count
       while p < end do
@@ -1029,6 +1049,8 @@ private[httpd] final class Http2Connection(
       _headSent = true
 
 private[httpd] object Http2Connection:
+  private val EmptyBytes = new Array[Byte](0)
+
   /** See `spend()`: at most this many control frames per period. */
   final val BudgetFrames = 2000
   final val BudgetPeriod: FiniteDuration = 10.seconds
