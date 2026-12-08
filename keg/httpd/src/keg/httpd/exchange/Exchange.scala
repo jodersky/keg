@@ -121,7 +121,7 @@ private[httpd] object Exchange:
         // the client is gone: nothing to answer, and not a server error
         log.log(Level.DEBUG, s"$method $target: ${e.getMessage}")
         return false
-      case NonFatal(e) =>
+      case e if NonFatal(e) || e.isInstanceOf[StackOverflowError] =>
         val status = e match
           case _: PayloadTooLargeException => 413
           case _: MalformedRequestException => 400
@@ -129,6 +129,9 @@ private[httpd] object Exchange:
           case _ =>
             log.log(Level.ERROR, s"error handling $method $target", e)
             500
+        // the client's fault, and any client can cause it: not an error, but
+        // useful to tell why a client got it
+        if status != 500 then log.log(Level.DEBUG, s"$method $target: $status, ${e.getMessage}")
         if !res.headSent then
           try res.sendError(status)
           catch case _: IOException => ()
