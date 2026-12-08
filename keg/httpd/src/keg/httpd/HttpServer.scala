@@ -142,6 +142,13 @@ case class ServerConfig(
   * }}}
   * If stopping takes too long, it's up to the supervisor to kill the process.
   *
+  * On the JVM, connections are served on virtual threads, which the JDK
+  * schedules. When the server is saturated (every carrier thread busy), the
+  * JDK's scheduler favours the threads that are already running: a new
+  * connection can then wait seconds before it is served. Running the JVM with
+  * `-Djdk.pollerMode=1` makes scheduling fair, at a cost in throughput (a fifth
+  * in our load tests).
+  *
   * @param handler A function which is invoked for every HTTP request. Each
   *   connection gets its own (virtual) thread, and requests on a connection are
   *   handled one after another on it. The application is expected to call the
