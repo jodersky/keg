@@ -33,6 +33,14 @@ object RequestBodyTest extends TestSuite:
       for _ <- 0 until 10 do assert(in.read() == 'x')
       assert(assertThrows[keg.AbortException](in.read()).code == 413)
 
+    test("readNBytes is limited too"):
+      // asking for less than the limit doesn't look further
+      assert(request("x" * 20).body(maxSize = 10).readNBytes(5).length == 5)
+      // up to the limit: fine if the body ends there, 413 if it doesn't
+      assert(request("x" * 10).body(maxSize = 10).readNBytes(100).length == 10)
+      val in = request("x" * 11).body(maxSize = 10)
+      assert(assertThrows[keg.AbortException](in.readNBytes(100)).code == 413)
+
     test("a too large Content-Length is rejected before reading"):
       val neverRead = () => throw java.lang.AssertionError("the body must not be read")
       val e = assertThrows[keg.AbortException](

@@ -66,6 +66,20 @@ object BodyTest extends TestSuite:
         assertThrows[EOFException](readAll(s))
         assert(s.broken)
         assertThrows[IOException](s.read())
+      test("readNBytes"):
+        // small bodies are read into an array of their size, larger ones by
+        // InputStream's own loop: both must read exactly the body
+        for length <- Seq(0, 1, 5, BodyInputStream.SmallBody, BodyInputStream.SmallBody + 1, 50000) do
+          val data = "y" * length
+          val in = input(data + "NEXT", 7)
+          val s = FixedLengthInputStream(in, length)
+          assert(readAll(s) == data)
+          assert(s.complete)
+          assert(in.read() == 'N')
+        // fewer bytes than the body: the rest stays
+        val s = FixedLengthInputStream(input("hello world"), 11)
+        assert(new String(s.readNBytes(5), ISO_8859_1) == "hello")
+        assert(readAll(s) == " world")
       test("closed"):
         val s = FixedLengthInputStream(input("abc"), 3)
         s.close()

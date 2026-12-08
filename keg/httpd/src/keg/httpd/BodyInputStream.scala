@@ -13,6 +13,7 @@ import Syntax.*
   * Closing the stream does not close the connection.
   */
 private[httpd] abstract class BodyInputStream extends InputStream:
+  import BodyInputStream.SmallBody
 
   private var _broken = false
   private var _closed = false
@@ -49,6 +50,23 @@ private[httpd] abstract class BodyInputStream extends InputStream:
         _broken = true
         throw e
 
+  /** Reads small bodies of a known length straight into an array of their
+    * size. `InputStream`'s version (behind `readAllBytes`) reads into a new
+    * 16 KiB buffer and copies the result out of it: for a small body, that
+    * costs more than the rest of reading it.
+    *
+    * Larger bodies take that path anyway, so that a declared length doesn't
+    * make the server allocate memory for data that hasn't arrived.
+    */
+  override def readNBytes(len: Int): Array[Byte] =
+    val known = remainingKnown
+    if len < 0 || known < 0 || known > SmallBody then return super.readNBytes(len)
+    val buf = new Array[Byte](math.min(len.toLong, known).toInt)
+    var off = 0
+    while off < buf.length do
+      off += read(buf, off, buf.length - off) // the body can't end early: it throws
+    buf
+
   override def close(): Unit = _closed = true
 
   /** Read and discard the rest of the body, if it is at most `max` bytes.
@@ -79,6 +97,12 @@ private[httpd] abstract class BodyInputStream extends InputStream:
       case _: IOException =>
         _broken = true
         false
+
+private[httpd] object BodyInputStream:
+  /** The size up to which [[BodyInputStream.readNBytes]] reads into an array
+    * of the body's size: `InputStream`'s own first buffer.
+    */
+  final val SmallBody = 16 * 1024
 
 /** A body of a known length. */
 private[httpd] final class FixedLengthInputStream(in: BufferedInput, length: Long)

@@ -120,4 +120,16 @@ object Request:
       if n > 0 then bytesRead += n
       n
 
+    // `InputStream`'s version (behind `readAllBytes`) would read through a
+    // buffer of its own: the underlying stream may know better (httpd reads
+    // a small body straight into an array of its size)
+    override def readNBytes(len: Int): Array[Byte] =
+      if len < 0 then throw new IllegalArgumentException("len < 0")
+      val allowed = math.min(len.toLong, maxSize - bytesRead).toInt
+      val bytes = underlying.readNBytes(allowed)
+      bytesRead += bytes.length
+      // the limit cut the read short: fine if the body ends here
+      if bytes.length == allowed && allowed < len then atLimit()
+      bytes
+
     override def close(): Unit = underlying.close()
