@@ -1,4 +1,4 @@
-//| mill-version: 1.4.0
+//| mill-version: 1.4.1
 //| mill-jvm-version: 25
 //| mvnDeps: ["com.lihaoyi::mill-contrib-jmh:$MILL_VERSION"]
 
