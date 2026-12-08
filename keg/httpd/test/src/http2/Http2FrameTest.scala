@@ -537,6 +537,23 @@ object Http2FrameTest extends TestSuite:
           c.expectReset(5, RefusedStream)
           release.countDown()
           assert(c.response(1).status == "200")
+      test("closed streams don't count, running handlers do"):
+        // the client opens a stream as soon as a response is complete: its
+        // handler may not have returned yet
+        val release = new CountDownLatch(1)
+        val handler: (Request, Response) => Unit = (_, res) =>
+          res.body().close()
+          release.await(10, TimeUnit.SECONDS)
+        withH2(handler, ServerConfig(http2 = Http2Config(maxConcurrentStreams = 1))): server =>
+          val c = Client(server.port)
+          c.request(1)
+          assert(c.response(1).status == "200")
+          c.request(3)
+          assert(c.response(3).status == "200")
+          // two handlers run: as many as allowed
+          c.request(5)
+          c.expectReset(5, RefusedStream)
+          release.countDown()
       test("body size"):
         withH2(config = ServerConfig(maxBodySize = 10)): server =>
           val c = Client(server.port)

@@ -56,6 +56,10 @@ and the handshake in `accept` change; the session runs on the tunnel as is.
   connection stays usable.
 - Abuse protection: Rapid Reset (CVE-2023-44487), CONTINUATION floods, PING,
   SETTINGS and empty frame floods.
+- `maxConcurrentStreams` bounds the streams that are open (§5.1.2), as the
+  client counts them. Handlers are bounded separately, at twice as many: a
+  handler may still be returning once its response is complete, and keeps
+  running after a reset (Rapid Reset).
 - Browsers only speak HTTP/2 over TLS with ALPN, which requires TLS
   (SSLEngine). Cleartext HTTP/2 with prior knowledge doesn't, and is what
   gRPC uses inside clusters: a good first milestone.

@@ -315,8 +315,14 @@ private[httpd] final class Http2Connection(
     if blockEndStream && declared > 0 then return reject(id, ProtocolError)
 
     val s = new Stream(id, req, if blockEndStream then 0 else declared)
+    // The client may have maxConcurrentStreams streams open (§5.1.2: open or
+    // half-closed). Handlers are bounded too: one may still be returning once
+    // its stream is closed, and it keeps running after a reset (Rapid Reset,
+    // CVE-2023-44487). They get as much room again for that.
     val refused = withLock:
-      if running >= settings.maxConcurrentStreams then true
+      val limit = settings.maxConcurrentStreams
+      // below the limit, so are the open streams: count them only above
+      if running >= limit && (running >= 2 * limit || openStreams() >= limit) then true
       else
         running += 1
         streams.put(id, s)
@@ -328,6 +334,15 @@ private[httpd] final class Http2Connection(
       spend()
       return reject(id, RefusedStream)
     s.thread = Platform.startThread("httpd-h2-stream")(serve(s))
+
+  /** Streams open or half-closed, of those with a handler. Under `lock`. */
+  private def openStreams(): Int =
+    var n = 0
+    val it = streams.values().iterator()
+    while it.hasNext do
+      val s = it.next()
+      if !s.reset && !(s.localClosed && s.remoteClosed) then n += 1
+    n
 
   private def onTrailers(s: Stream, fields: Fields): Unit =
     var error = 0
