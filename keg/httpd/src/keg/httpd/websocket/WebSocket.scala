@@ -24,14 +24,19 @@ import scala.util.control.NonFatal
   */
 object WebSocket:
 
-  /** Whether the request asks for a websocket: a GET upgrading to
-    * "websocket", with a `sec-websocket-key`. (Version mismatches are
-    * handled by [[accept]].)
+  /** Whether the request asks for a websocket: in HTTP/1.1, a GET upgrading
+    * to "websocket", with a `sec-websocket-key`; in HTTP/2, a CONNECT with
+    * `:protocol` "websocket" (RFC 8441). (Version mismatches are handled by
+    * [[accept]].)
     */
   def isRequest(req: Request): Boolean =
-    req.method() == "GET" &&
-      req.upgradeProtocol().exists(listContains(_, "websocket")) &&
-      req.headers().get("sec-websocket-key").isDefined
+    if isHttp2(req) then req.method() == "CONNECT" && req.upgradeProtocol().contains("websocket")
+    else
+      req.method() == "GET" &&
+        req.upgradeProtocol().exists(listContains(_, "websocket")) &&
+        req.headers().get("sec-websocket-key").isDefined
+
+  private def isHttp2(req: Request): Boolean = req.version() == "HTTP/2"
 
   /** The subprotocols the client offers, in order of preference. */
   def requestedProtocols(req: Request): Seq[String] =
@@ -58,8 +63,9 @@ object WebSocket:
     options: WsOptions = WsOptions(),
     subprotocol: Option[String] = None
   )(handler: WsSession => Unit): Unit =
+    // HTTP/2 has no key: the CONNECT's 200 is the handshake (RFC 8441 §5)
     val key = req.headers().get("sec-websocket-key")
-    if !isRequest(req) || !key.exists(validKey) then
+    if !isRequest(req) || !(isHttp2(req) || key.exists(validKey)) then
       reject(res, 400)
       return
     if !req.headers().get("sec-websocket-version").contains("13") then
@@ -69,7 +75,7 @@ object WebSocket:
     subprotocol.foreach: p =>
       require(requestedProtocols(req).contains(p), s"subprotocol '$p' was not requested")
       res.header("sec-websocket-protocol", p)
-    res.header("sec-websocket-accept", acceptKey(key.get))
+    if !isHttp2(req) then res.header("sec-websocket-accept", acceptKey(key.get))
 
     val tunnel = res.tunnel()
     val session = Session(tunnel, options, subprotocol)

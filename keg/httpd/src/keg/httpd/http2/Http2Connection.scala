@@ -3,13 +3,14 @@ package http2
 
 import keg.httpd.exchange.{BodyInputStream, BodySink, Exchange, ResponseHead, ServerRequest, ServerResponse}
 import keg.httpd.io.{BufferedInput, ConnectionOutput, IoGuard, Platform, Watchdog}
-import java.io.{EOFException, IOException, InputStream}
+import java.io.{EOFException, IOException, InputStream, OutputStream}
 import java.lang.System.Logger.Level
 import java.net.{SocketAddress, SocketTimeoutException}
 import java.nio.channels.FileChannel
 import java.util.concurrent.locks.{Condition, ReentrantLock}
 import javax.net.ssl.SSLSession
 import scala.concurrent.duration.*
+import scala.util.control.NonFatal
 import Frame.*
 import ErrorCode.*
 
@@ -65,6 +66,7 @@ private[httpd] final class Http2Connection(
   private var running = 0 // handlers running
   private var lastStreamId = 0 // the highest stream the client opened
   private var goAwaySent = false
+  private var stopping = false // the server is stopping, see shutdown()
   private var ended = false // the reader is done: streams can't progress
 
   private var connSendWindow = DefaultWindow.toLong
@@ -99,7 +101,19 @@ private[httpd] final class Http2Connection(
     */
   def shutdown(): Unit =
     goAway(NoError, "server stopping")
+    val hooks = withLock:
+      stopping = true
+      val hs = List.newBuilder[() => Unit]
+      streams.values.forEach: s =>
+        hs ++= s.hooks.reverse
+        s.hooks = Nil
+      hs.result()
+    hooks.foreach(runHook)
     if withLock(running == 0) then endInput() // otherwise, the last stream does
+
+  private def runHook(f: () => Unit): Unit =
+    try f()
+    catch case NonFatal(e) => log.log(Level.ERROR, "error in a tunnel's shutdown hook", e)
 
   /** Interrupt the handlers, for [[HttpServer.kill]]. */
   def kill(): Unit = withLock(streams.values.forEach(s => interrupt(s.thread)))
@@ -467,11 +481,21 @@ private[httpd] final class Http2Connection(
     try
       val req = s.request
       val sink = ResponseSink(s)
+      // CONNECT, with :protocol (RFC 8441) or without (§8.5): DATA frames
+      // carry the tunnel
+      val tunnels =
+        if req.method != "CONNECT" then null
+        else
+          new ServerResponse.TunnelSupport:
+            def isConnect = true
+            def upgrade = req.protocol
+            def requestConsumed = true // there is no body
+            def open() = Tunnel(s, sink)
       val res = new ServerResponse(
-        sink, s.writeGuard, req.method == "HEAD", config.writeTimeout, config.minWriteRate, null
+        sink, s.writeGuard, req.method == "HEAD", config.writeTimeout, config.minWriteRate, tunnels
       )
       val request = new ServerRequest(
-        req.method, req.path, "HTTP/2", req.headers, null, RequestSource(s),
+        req.method, req.path, "HTTP/2", req.headers, req.protocol, RequestSource(s),
         config.maxBodySize, config.bodyTimeout, config.minBodyRate, remote, session,
         () => res.sendContinue()
       )
@@ -611,6 +635,7 @@ private[httpd] final class Http2Connection(
     setting(Setting.MaxConcurrentStreams, settings.maxConcurrentStreams)
     setting(Setting.InitialWindowSize, settings.streamWindowSize)
     setting(Setting.MaxHeaderListSize, config.maxHeaderSize)
+    setting(Setting.EnableConnectProtocol, 1)
     writing:
       writeFrame(Settings, 0, 0, b.array, 0, b.length)
       val extra = settings.connectionWindowSize - DefaultWindow
@@ -627,6 +652,7 @@ private[httpd] final class Http2Connection(
     val readGuard = IoGuard("read", () => wake())
     val writeGuard = IoGuard("write", () => wake())
     @volatile var thread: Thread | Null = null
+    var hooks = List.empty[() => Unit] // of a tunnel, see Tunnel.onShutdown
 
     // the request body
     private val chunks = new java.util.ArrayDeque[Array[Byte]]()
@@ -690,13 +716,19 @@ private[httpd] final class Http2Connection(
 
   /** The request body of a stream. */
   private final class RequestSource(s: Stream) extends keg.httpd.exchange.RequestSource:
-    def length: Long = s.declaredLength
+    // CONNECT has no body: its DATA frames are the tunnel's
+    def length: Long = if s.request.method == "CONNECT" then 0 else s.declaredLength
     def expectContinue: Boolean =
       s.request.headers.get("expect").exists(_.equalsIgnoreCase("100-continue"))
     def limits(timeout: Duration, minRate: DataRate): Unit =
       s.readGuard.setTimeout(timeout)
       s.readGuard.setMinRate(minRate)
-    def open(maxSize: Long): BodyInputStream = BodyStream(s, maxSize)
+    def open(maxSize: Long): BodyInputStream =
+      if s.request.method == "CONNECT" then
+        new BodyInputStream:
+          def complete = true
+          protected def readBody(buf: Array[Byte], off: Int, len: Int) = -1
+      else BodyStream(s, maxSize)
     def finish(stream: BodyInputStream | Null, maxDrain: Long, deadline: Long): Boolean = true
 
   private final class BodyStream(s: Stream, maxSize: Long) extends BodyInputStream:
@@ -712,26 +744,113 @@ private[httpd] final class Http2Connection(
     override def available(): Int = withLock(s.buffered)
 
     protected def readBody(buf: Array[Byte], off: Int, len: Int): Int =
-      lock.lock()
-      val n =
-        try
-          s.readGuard.guard(0):
-            while s.buffered == 0 && !s.remoteClosed && !ended && !s.readGuard.expired do
-              s.cond.await()
-          if s.reset then throw new StreamResetException("stream reset")
-          if s.buffered == 0 then
-            if !s.remoteClosed then throw new StreamResetException("connection closed")
-            -1
-          else
-            val n = s.take(buf, off, len)
-            consumed += n
-            if consumed > maxSize then throw new PayloadTooLargeException(maxSize)
-            n
-        finally lock.unlock()
+      val n = readData(s, buf, off, len)
       if n > 0 then
-        s.readGuard.transferred(n)
-        returnCredit(s, n, n)
+        consumed += n
+        if consumed > maxSize then throw new PayloadTooLargeException(maxSize)
       n
+
+  /** Read data the client sent on a stream, waiting for some (under the
+    * stream's read guard), and return credit for it.
+    *
+    * @return the number of bytes read, or -1 at the end of the stream
+    */
+  private def readData(s: Stream, buf: Array[Byte], off: Int, len: Int): Int =
+    lock.lock()
+    val n =
+      try
+        s.readGuard.guard(0):
+          while s.buffered == 0 && !s.remoteClosed && !ended && !s.readGuard.expired do
+            s.cond.await()
+        if s.reset then throw new StreamResetException("stream reset")
+        if s.buffered == 0 then
+          if !s.remoteClosed then throw new StreamResetException("connection closed")
+          -1
+        else s.take(buf, off, len)
+      finally lock.unlock()
+    if n > 0 then
+      s.readGuard.transferred(n)
+      returnCredit(s, n, n)
+    n
+
+  /** Reset a stream from its handler's side. */
+  private def resetStream(s: Stream, code: Int): Unit =
+    val credit = withLock:
+      if s.reset then -1 else resetLocked(s.id)
+    if credit >= 0 then
+      try sendReset(s.id, code)
+      catch case _: IOException => ()
+      returnCredit(null, 0, credit)
+
+  /** A tunnel over a stream: DATA frames both ways, see [[Response.tunnel]]. */
+  private final class Tunnel(s: Stream, sink: ResponseSink) extends keg.httpd.Tunnel:
+    @volatile private var readTimeoutValue: Duration = config.idleTimeout
+    @volatile private var writeTimeoutValue: Duration = config.writeTimeout
+
+    // tunnels have per-operation timeouts, no rates
+    s.readGuard.setMinRate(DataRate.Off)
+    s.writeGuard.setMinRate(DataRate.Off)
+
+    def readTimeout(timeout: Duration): Unit =
+      require(timeout ne Duration.Undefined, "timeout must not be Duration.Undefined")
+      readTimeoutValue = timeout
+
+    def writeTimeout(timeout: Duration): Unit =
+      require(timeout ne Duration.Undefined, "timeout must not be Duration.Undefined")
+      writeTimeoutValue = timeout
+
+    def abort(): Unit = resetStream(s, Cancel)
+
+    def onShutdown(f: () => Unit): Unit =
+      val now = withLock:
+        if !stopping then s.hooks ::= f
+        stopping
+      if now then runHook(f)
+
+    val in: InputStream = new InputStream:
+      def read(): Int =
+        val b = new Array[Byte](1)
+        if read(b, 0, 1) == -1 then -1 else b(0) & 0xff
+      override def read(b: Array[Byte], off: Int, len: Int): Int =
+        java.util.Objects.checkFromIndexSize(off, len, b.length)
+        if len == 0 then return 0
+        s.readGuard.setTimeout(readTimeoutValue)
+        readData(s, b, off, len)
+      override def available(): Int = withLock(s.buffered)
+
+    val out: OutputStream = new OutputStream:
+      private var closed = false
+
+      private def checkOpen(): Unit =
+        if closed then throw new IOException("stream closed")
+
+      /** Each operation gets its own deadline; one that expires breaks the
+        * stream.
+        */
+      private inline def timed(inline op: Unit): Unit =
+        s.writeGuard.setTimeout(writeTimeoutValue)
+        try op
+        catch
+          case e: java.net.SocketTimeoutException =>
+            abort()
+            throw e
+
+      def write(b: Int): Unit = write(Array(b.toByte), 0, 1)
+
+      override def write(b: Array[Byte], off: Int, len: Int): Unit =
+        java.util.Objects.checkFromIndexSize(off, len, b.length)
+        checkOpen()
+        timed(sink.write(b, off, len))
+
+      override def flush(): Unit =
+        checkOpen()
+        timed(sink.flush())
+
+      /** Ends our side: END_STREAM. */
+      override def close(): Unit =
+        if !closed then
+          closed = true
+          timed(sink.close(null))
 
   /** The response of a stream. */
   private final class ResponseSink(s: Stream) extends keg.httpd.exchange.ResponseSink with BodySink:
@@ -765,8 +884,18 @@ private[httpd] final class Http2Connection(
       head = null
       pos = 0
 
-    def tunnel(t: ServerResponse.TunnelSupport, head: ResponseHead): Unit =
-      throw new IllegalStateException("tunnels are not supported over HTTP/2")
+    /** 200, and the stream stays open (RFC 9113 §8.5, RFC 8441 §5). */
+    def tunnel(t: ServerResponse.TunnelSupport, h: ResponseHead): Unit =
+      head = null
+      pos = 0
+      writing:
+        checkOpen()
+        headerBlock.clear()
+        encoder.begin(headerBlock)
+        encoder.field(headerBlock, ":status", "200")
+        h.headers.foreach((n, v) => if !Http2.ConnectionSpecific(n) then encoder.field(headerBlock, n, v))
+        writeHeaderBlock(s.id, 0)
+        _headSent = true
 
     // --- body ---
 
@@ -904,7 +1033,9 @@ private[httpd] object Http2Connection:
     val method: String,
     val path: String,
     val headers: Headers,
-    val contentLength: Long
+    val contentLength: Long,
+    /** `:protocol` (RFC 8441), or null */
+    val protocol: String | Null
   )
 
   /** Collects the fields of a header block, and checks them (RFC 9113
@@ -915,6 +1046,7 @@ private[httpd] object Http2Connection:
     private var scheme: String | Null = null
     private var path: String | Null = null
     private var authority: String | Null = null
+    private var protocol: String | Null = null
     private var pseudoAfterRegular = false
     private var seenRegular = false
     private var malformed = false
@@ -939,7 +1071,8 @@ private[httpd] object Http2Connection:
           case ":scheme" => scheme = once(scheme, value)
           case ":path" => path = once(path, value)
           case ":authority" => authority = once(authority, value)
-          case _ => malformed = true // includes :protocol, which we don't offer
+          case ":protocol" => protocol = once(protocol, value)
+          case _ => malformed = true
       else
         seenRegular = true
         if !validName(name) || Http2.ConnectionSpecific(name) then malformed = true
@@ -960,8 +1093,12 @@ private[httpd] object Http2Connection:
     def request(): RequestFields | Null =
       if malformed || pseudoAfterRegular || method == null then return null
       val m = method.nn
-      if m == "CONNECT" then
-        // §8.5: only :method and :authority. (No handler can tunnel yet.)
+      if protocol != null then
+        // RFC 8441 §4: extended CONNECT, with all of the pseudo-headers
+        if m != "CONNECT" || scheme == null || path == null || path.nn.isEmpty || authority == null then
+          return null
+      else if m == "CONNECT" then
+        // §8.5: only :method and :authority
         if scheme != null || path != null || authority == null then return null
       else if scheme == null || path == null || path.nn.isEmpty then return null
       if !Syntax.isToken(m) then return null
@@ -969,7 +1106,7 @@ private[httpd] object Http2Connection:
       if !p.forall(c => Syntax.isTargetByte(c)) then return null
       // for applications written for HTTP/1.1 (§8.3.1)
       if !hasHost && authority != null then regular.add("host", authority.nn)
-      RequestFields(m, p, regular.result(), contentLength)
+      RequestFields(m, p, regular.result(), contentLength, protocol)
 
     /** Trailers, or null if malformed. */
     def trailers(): Headers | Null =

@@ -38,9 +38,10 @@ trait Request:
 
   def headers(): Headers
 
-  /** The protocol the client asks to switch to, if it does: the `upgrade`
-    * header of an HTTP/1.1 request whose `connection` header includes
-    * `upgrade`, e.g. "websocket". See [[Response.tunnel]].
+  /** The protocol the client asks to switch to, if it does, e.g.
+    * "websocket": in HTTP/1.1, the `upgrade` header of a request whose
+    * `connection` header includes `upgrade`; in HTTP/2, the `:protocol` of a
+    * CONNECT request (RFC 8441). See [[Response.tunnel]].
     */
   def upgradeProtocol(): Option[String]
 
@@ -260,16 +261,19 @@ trait Response:
   def trailer(name: String, value: String): Unit
 
   /** Accept a protocol upgrade or a CONNECT request, and turn the
-    * connection into a bidirectional byte stream.
+    * connection (HTTP/1.1) or the request's stream (HTTP/2) into a
+    * bidirectional byte stream.
     *
-    * The server picks the status: `101 Switching Protocols` (with
-    * `connection: upgrade` and the requested `upgrade` header) for an upgrade
-    * (see [[Request.upgradeProtocol]]), `200` for CONNECT. Headers set so far
-    * are sent too, e.g. `sec-websocket-accept`; any status set is ignored.
+    * The server picks the status: in HTTP/1.1, `101 Switching Protocols`
+    * (with `connection: upgrade` and the requested `upgrade` header) for an
+    * upgrade (see [[Request.upgradeProtocol]]), `200` for CONNECT; in HTTP/2,
+    * where upgrades are CONNECT requests too (RFC 8441), `200`. Headers set so
+    * far are sent too, e.g. `sec-websocket-accept`; any status set is ignored.
     * The head is sent right away.
     *
     * The tunnel lasts until the handler returns, after which the connection
-    * is closed. Protocols such as websockets are built on top of it.
+    * is closed (HTTP/1.1), or the stream reset if it isn't closed both ways
+    * (HTTP/2). Protocols such as websockets are built on top of it.
     *
     * @throws IllegalStateException if not open, if the request is neither an
     *   upgrade nor CONNECT, or if the request has a body that hasn't been
@@ -301,14 +305,14 @@ trait Tunnel:
 
   /** Bound each write (or flush) to `out` by a timeout. A write that takes
     * longer throws a `java.net.SocketTimeoutException`, and the connection is
-    * closed. Defaults to the server's write timeout. Use Duration.Inf for no
+    * closed (HTTP/1.1) or the stream reset (HTTP/2). Defaults to the server's write timeout. Use Duration.Inf for no
     * timeout.
     */
   def writeTimeout(timeout: Duration): Unit
 
-  /** Close the connection right away, e.g. when the peer misbehaves or stops
-    * responding. Blocked reads and writes fail. May be called from any
-    * thread.
+  /** Close the connection (HTTP/1.1) or reset the stream (HTTP/2) right
+    * away, e.g. when the peer misbehaves or stops responding. Blocked reads
+    * and writes fail. May be called from any thread.
     */
   def abort(): Unit
 

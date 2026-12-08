@@ -31,13 +31,19 @@ object Http2FrameTest extends TestSuite:
     private val encoder = HpackEncoder()
     private val decoder = HpackDecoder()
 
-    if preface then
-      out.write(Http2.Preface)
-      settingsFrame(settings*)
-      // the server's SETTINGS (and connection WINDOW_UPDATE), then the ACK
-      val s = read()
-      assert(s.tpe == Settings && !s.has(Ack))
-      frame(Settings, Ack, 0)
+    /** The server's settings. */
+    val serverSettings: Map[Int, Int] =
+      if !preface then Map.empty
+      else
+        out.write(Http2.Preface)
+        settingsFrame(settings*)
+        // the server's SETTINGS (and connection WINDOW_UPDATE), then the ACK
+        val s = read()
+        assert(s.tpe == Settings && !s.has(Ack))
+        frame(Settings, Ack, 0)
+        (0 until s.payload.length / 6).map(i =>
+          (((s.payload(6 * i) & 0xff) << 8) | (s.payload(6 * i + 1) & 0xff)) -> s.int(6 * i + 2)
+        ).toMap
 
     def close(): Unit = socket.close()
 
@@ -79,8 +85,19 @@ object Http2FrameTest extends TestSuite:
     def request(id: Int, method: String = "GET", path: String = "/", extra: Seq[(String, String)] = Nil, end: Boolean = true): Unit =
       headers(id, Seq(":method" -> method, ":scheme" -> "http", ":path" -> path, ":authority" -> "x") ++ extra, end)
 
-    def data(id: Int, s: String, end: Boolean = true): Unit =
-      frame(Data, if end then EndStream else 0, id, s.getBytes(ISO_8859_1))
+    def data(id: Int, s: String, end: Boolean = true): Unit = data(id, s.getBytes(ISO_8859_1), end)
+
+    def data(id: Int, b: Array[Byte], end: Boolean): Unit =
+      frame(Data, if end then EndStream else 0, id, b)
+
+    /** Read DATA on stream `id` until `n` bytes have come. */
+    def readData(id: Int, n: Int): Array[Byte] =
+      val b = new java.io.ByteArrayOutputStream
+      while b.size < n do
+        val f = next()
+        assert(f.tpe == Data && f.id == id)
+        b.write(f.payload)
+      b.toByteArray
 
     def windowUpdate(id: Int, n: Int): Unit = frame(WindowUpdate, 0, id, int(n))
 
@@ -332,6 +349,108 @@ object Http2FrameTest extends TestSuite:
           val c = ServerTest.Client(server.port)
           c.send("PRI * HTTP/2.0\r\n\r\nXX\r\n\r\n")
           assert(c.in.read() == -1)
+
+    test("tunnels"):
+      lazy val echoTunnel: (Request, Response) => Unit = (req, res) =>
+        if req.method() != "CONNECT" then echo(req, res) else tunnel(req, res)
+      def tunnel(req: Request, res: Response): Unit =
+        res.header("x-protocol", req.upgradeProtocol().getOrElse("none"))
+        res.header("x-target", req.target())
+        val t = res.tunnel()
+        val buf = new Array[Byte](1024)
+        var n = t.in.read(buf)
+        while n != -1 do
+          t.out.write(buf, 0, n)
+          t.out.flush()
+          n = t.in.read(buf)
+        t.out.close()
+      def connect(protocol: String) = Seq(
+        ":method" -> "CONNECT", ":protocol" -> protocol, ":scheme" -> "http", ":path" -> "/chat",
+        ":authority" -> "x"
+      )
+
+      test("advertised"):
+        withH2(): server =>
+          assert(Client(server.port).serverSettings.get(Setting.EnableConnectProtocol) == Some(1))
+      test("extended CONNECT"):
+        withH2(echoTunnel): server =>
+          val c = Client(server.port)
+          c.headers(1, connect("echo"), end = false)
+          val head = c.next()
+          assert(head.tpe == HeadersType && !head.has(EndStream))
+          val fields = c.decode(head)
+          assert(fields.contains(":status" -> "200"))
+          assert(fields.contains("x-protocol" -> "echo"))
+          assert(fields.contains("x-target" -> "/chat"))
+          c.data(1, "hello", end = false)
+          assert(new String(c.readData(1, 5), ISO_8859_1) == "hello")
+          // our END_STREAM ends the tunnel's input; the server then closes its side
+          c.data(1, "bye")
+          assert(new String(c.readData(1, 3), ISO_8859_1) == "bye")
+          val end = c.next()
+          assert(end.tpe == Data && end.has(EndStream))
+          // the connection goes on
+          c.request(3)
+          assert(c.response(3).status == "200")
+      test("CONNECT"):
+        withH2(echoTunnel): server =>
+          val c = Client(server.port)
+          c.headers(1, Seq(":method" -> "CONNECT", ":authority" -> "example.com:443"), end = false)
+          val fields = c.decode(c.next())
+          assert(fields.contains(":status" -> "200"))
+          assert(fields.contains("x-protocol" -> "none"))
+          assert(fields.contains("x-target" -> "example.com:443"))
+          c.data(1, "ping")
+          assert(new String(c.readData(1, 4), ISO_8859_1) == "ping")
+      test("abort"):
+        val handler: (Request, Response) => Unit = (_, res) => res.tunnel().abort()
+        withH2(handler): server =>
+          val c = Client(server.port)
+          c.headers(1, connect("x"), end = false)
+          assert(c.decode(c.next()).contains(":status" -> "200"))
+          c.expectReset(1, Cancel)
+      test("not with other methods"):
+        val handler: (Request, Response) => Unit = (_, res) => res.tunnel()
+        withH2(handler): server =>
+          val c = Client(server.port)
+          c.request(1)
+          assert(c.response(1).status == "500")
+
+      test("websockets"):
+        import keg.httpd.websocket.WebSocketTest.{closeFrame, frame, text, Recording}
+        val ws = connect("websocket") :+ ("sec-websocket-version" -> "13")
+        test("echo"):
+          val r = Recording()()
+          withH2(r.handler): server =>
+            val c = Client(server.port)
+            c.headers(1, ws, end = false)
+            val fields = c.decode(c.next())
+            assert(fields.contains(":status" -> "200"))
+            assert(!fields.exists(_._1 == "sec-websocket-accept"))
+            c.data(1, text("hi"), end = false)
+            // an unmasked text frame from the server
+            assert(c.readData(1, 4).toSeq == Seq[Byte](0x81.toByte, 2, 'h', 'i'))
+            c.data(1, closeFrame(1000), end = false)
+            val close = c.readData(1, 4)
+            assert(close(0) == 0x88.toByte && ((close(2) & 0xff) << 8 | (close(3) & 0xff)) == 1000)
+            assert(r.result() == keg.httpd.websocket.WsMessage.Closed(1000, ""))
+        test("graceful stop"):
+          val r = Recording()()
+          val server = HttpServer(r.handler, Seq(Listener.Tcp("127.0.0.1", 0)))
+          server.start()
+          try
+            val c = Client(server.port)
+            c.headers(1, ws, end = false)
+            assert(c.decode(c.next()).contains(":status" -> "200"))
+            server.stop()
+            c.expectGoAway(NoError)
+            // the session hears of the shutdown, and closes with 1001
+            val close = c.readData(1, 4)
+            assert(close(0) == 0x88.toByte && ((close(2) & 0xff) << 8 | (close(3) & 0xff)) == 1001)
+            c.data(1, closeFrame(1001), end = true)
+            c.expectEnd()
+            assert(server.awaitTermination(5.seconds))
+          finally server.kill()
 
     test("ping"):
       withH2(): server =>

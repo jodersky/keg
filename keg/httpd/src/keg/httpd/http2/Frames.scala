@@ -39,6 +39,8 @@ private[httpd] object Setting:
   final val InitialWindowSize = 0x4
   final val MaxFrameSize = 0x5
   final val MaxHeaderListSize = 0x6
+  /** RFC 8441: CONNECT with `:protocol`, e.g. websockets. */
+  final val EnableConnectProtocol = 0x8
 
 /** Error codes (RFC 9113 §7). */
 private[httpd] object ErrorCode:

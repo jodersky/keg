@@ -3,6 +3,7 @@ package keg.transport.httpd
 import keg.model.{Cookie, Data, RawResponse, Request, Response, WsResponse}
 import keg.transport.{BackendServer, Listener, Platform, Transport}
 import keg.httpd as h
+import keg.httpd.websocket.WebSocket
 
 /** A transport based on keg's own HTTP/1.1 server, keg.httpd. HTTPS
   * listeners are supported on the JVM only.
@@ -52,8 +53,13 @@ class HttpdTransport(
     // opened once
     lazy val body = req.body()
 
+    // websockets over HTTP/2 are CONNECT requests (RFC 8441): keg routes them
+    // as in HTTP/1.1
+    val method =
+      if req.method() == "CONNECT" && WebSocket.isRequest(req) then "GET" else req.method()
+
     val request = Request(
-      method = req.method(),
+      method = method,
       target = req.target(),
       headers = headers,
       pathParams = Map.empty,
