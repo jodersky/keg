@@ -7,6 +7,9 @@ Macro benchmarks for keg: a real server process, driven over real sockets by
 - `server/` is the server under test. It is a small keg app with one endpoint
   per code path, built for the JVM (httpd or undertow) and for Scala Native
   (httpd).
+- `bare/` holds HTTP servers without keg (httpd, Undertow, Netty), JVM only.
+  They serve the same endpoints, except `/params`, to compare the servers on
+  their own, and to tell keg's overhead from the server's.
 - `runner/` is the orchestrator. For every target, it starts the server as a
   separate process and runs every scenario against it: first a warmup, then
   one measured run per connection count.
@@ -29,9 +32,9 @@ the results always reflect the current code. After a change to keg, this
 includes relinking the native server, which takes a couple of minutes even if
 only JVM targets are selected.
 
-A full run with the defaults takes about 15 minutes (3 targets, 7 scenarios,
-a 10s warmup and 2 × 15s runs each). For a quick check while developing, narrow
-it down:
+A full run with the defaults takes about an hour and a half (9 targets, 6 or
+7 scenarios each, a 60s warmup and 2 × 15s runs per scenario). For a quick
+check while developing, narrow it down:
 
 ```
 ./mill loadtest.runner.run --target jvm-httpd --scenario plaintext --connections 32 --duration 5s --warmup 2s
@@ -62,6 +65,17 @@ ones are:
 | `jvm-undertow` | JVM | undertow |
 | `jvm-httpd` | JVM | httpd |
 | `native-httpd` | Scala Native | httpd |
+| `bare-httpd` | JVM, without keg | httpd |
+| `bare-undertow` | JVM, without keg | Undertow, handler in blocking mode on its worker pool |
+| `bare-netty-nio-loop` | JVM, without keg | Netty with NIO, handler on the event loop |
+| `bare-netty-nio-offload` | JVM, without keg | Netty with NIO, handler on a virtual thread |
+| `bare-netty-epoll-loop` | JVM, without keg | Netty with epoll, handler on the event loop |
+| `bare-netty-epoll-offload` | JVM, without keg | Netty with epoll, handler on a virtual thread |
+
+The handler of the bare servers runs after the whole request body is read.
+On the event loop, it must not block: that's Netty's best case, but keg's
+handlers block. Offloaded, it shows what a blocking handler costs with Netty.
+The bare targets skip the `params` scenario, which measures keg's router.
 
 ### Scenarios
 

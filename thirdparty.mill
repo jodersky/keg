@@ -11,6 +11,8 @@ object thirdparty:
   val jbossThreads = mvn"org.jboss.threads:jboss-threads:3.9.2" // upgrade undertow's transitive dependency to something which won't give unsafe warnings!
   val nativeCrypto = mvn"com.github.lolgab::scala-native-crypto::0.3.0"
   val nativeTime = mvn"io.github.cquiroz::scala-java-time::2.6.0"
+  val nettyHttp = mvn"io.netty:netty-codec-http:4.2.22.Final" // load tests only
+  val nettyEpoll = mvn"io.netty:netty-transport-native-epoll:4.2.22.Final;classifier=linux-x86_64" // load tests only
   val oslib = mvn"com.lihaoyi::os-lib:0.9.1"
   val requests = mvn"com.lihaoyi::requests:0.9.0"
   val scalatags = mvn"com.lihaoyi::scalatags::0.13.1"

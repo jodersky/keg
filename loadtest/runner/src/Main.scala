@@ -8,7 +8,14 @@ case class Target(name: String, platform: String, transport: String)
 val targets = Seq(
   Target("jvm-undertow", "jvm", "undertow"),
   Target("jvm-httpd", "jvm", "httpd"),
-  Target("native-httpd", "native", "httpd")
+  Target("native-httpd", "native", "httpd"),
+  // servers without keg, see loadtest/bare
+  Target("bare-httpd", "bare", "httpd"),
+  Target("bare-undertow", "bare", "undertow"),
+  Target("bare-netty-nio-loop", "bare", "netty-nio-loop"),
+  Target("bare-netty-nio-offload", "bare", "netty-nio-offload"),
+  Target("bare-netty-epoll-loop", "bare", "netty-epoll-loop"),
+  Target("bare-netty-epoll-offload", "bare", "netty-epoll-offload")
 )
 
 /** A request which is sent repeatedly to the server under test. */
@@ -19,7 +26,9 @@ case class Scenario(
   contentType: Option[String] = None,
   body: Array[Byte] = Array.empty,
   // if false, a new connection is opened for every request
-  keepAlive: Boolean = true
+  keepAlive: Boolean = true,
+  // whether the servers without keg serve it
+  bare: Boolean = true
 )
 
 val scenarios = Seq(
@@ -35,7 +44,7 @@ val scenarios = Seq(
     "echo", "/echo", "POST",
     Some("application/octet-stream"), scala.util.Random(0).nextBytes(1024)
   ),
-  Scenario("params", "/params/42/alice")
+  Scenario("params", "/params/42/alice", bare = false) // keg's router
 )
 
 def log(message: String): Unit =
@@ -199,11 +208,13 @@ def runLoadTest(
         Seq("java") ++ javaOpts.split("\\s+").filter(_.nonEmpty) ++ Seq("-jar", jar.toString)
       case "native" =>
         Seq(executable("KEG_LOADTEST_NATIVE").toString)
-    pinned(serverCpus, command) ++ Seq(
-      "--transport", target.transport,
-      "--port", port.toString,
-      "--interceptors", interceptors.toString
-    )
+      case "bare" =>
+        val jar = executable("KEG_LOADTEST_BARE")
+        Seq("java") ++ javaOpts.split("\\s+").filter(_.nonEmpty) ++ Seq("-jar", jar.toString)
+    val args =
+      if target.platform == "bare" then Seq("--server", target.transport, "--port", port.toString)
+      else Seq("--transport", target.transport, "--port", port.toString, "--interceptors", interceptors.toString)
+    pinned(serverCpus, command) ++ args
 
   // fail before running anything if an executable is missing
   selectedTargets.foreach(serverCommand)
@@ -227,7 +238,7 @@ def runLoadTest(
         "cpus" -> Runtime.getRuntime.availableProcessors,
         "governor" -> commandOutput("cat", "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").getOrElse("unknown"),
         "oha" -> ohaVersion,
-        "java" -> (if platforms.contains("jvm") then commandOutput("java", "-version").map(_.linesIterator.next()).getOrElse("unknown") else "unused"),
+        "java" -> (if platforms.contains("jvm") || platforms.contains("bare") then commandOutput("java", "-version").map(_.linesIterator.next()).getOrElse("unknown") else "unused"),
         "config" -> ujson.Obj(
           "targets" -> selectedTargets.map(_.name),
           "scenarios" -> selectedScenarios.map(_.name),
@@ -269,7 +280,7 @@ def runLoadTest(
     os.makeDir.all(targetDir)
     val server = Server(target, serverCommand(target), targetDir / "server.log", port)
     try
-      for scenario <- selectedScenarios do
+      for scenario <- selectedScenarios if target.platform != "bare" || scenario.bare do
         checkScenario(scenario, url)
 
         log(s"${target.name} ${scenario.name}: warmup for $warmup")

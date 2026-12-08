@@ -18,5 +18,6 @@ object `package` extends ScalaModule:
     super.forkEnv() ++ Map(
       "KEG_WORKSPACE" -> Task.ctx().workspace.toString,
       "KEG_LOADTEST_JAR" -> build.loadtest.server.jvm.assembly().path.toString,
-      "KEG_LOADTEST_NATIVE" -> build.loadtest.server.native.nativeLink().path.toString
+      "KEG_LOADTEST_NATIVE" -> build.loadtest.server.native.nativeLink().path.toString,
+      "KEG_LOADTEST_BARE" -> build.loadtest.bare.assembly().path.toString
     )
