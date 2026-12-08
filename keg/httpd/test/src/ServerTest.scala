@@ -96,6 +96,16 @@ object ServerTest extends TestSuite:
 
   val tests = Tests:
 
+    test("a running server keeps the process alive"):
+      val server = HttpServer(echo, Seq(Listener.Tcp("127.0.0.1", 0)))
+      server.start()
+      val t = server.keepAlive.nn
+      assert(!t.isDaemon && t.isAlive)
+      server.stop()
+      assert(server.awaitTermination(5.seconds))
+      t.join(5000)
+      assert(!t.isAlive)
+
     test("keep-alive and pipelining"):
       withServer(): server =>
         val c = Client(server.port)

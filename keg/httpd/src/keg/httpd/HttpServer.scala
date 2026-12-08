@@ -127,6 +127,18 @@ case class ServerConfig(
   * connection reuse). Applications manage everything else, see the lifecycle
   * note in [[Response]].
   *
+  * A started server keeps the process alive until it has terminated (see
+  * [[awaitTermination]]). To stop gracefully when the process is asked to
+  * (SIGTERM, e.g. from systemd), stop it in a shutdown hook:
+  * {{{
+  * server.start()
+  * Runtime.getRuntime.addShutdownHook(Thread(() =>
+  *   server.stop()
+  *   server.awaitTermination() // the process exits when the hook returns
+  * ))
+  * }}}
+  * If stopping takes too long, it's up to the supervisor to kill the process.
+  *
   * @param handler A function which is invoked for every HTTP request. Each
   *   connection gets its own (virtual) thread, and requests on a connection are
   *   handled one after another on it. The application is expected to call the
@@ -153,6 +165,10 @@ class HttpServer(
   private val live = AtomicInteger(0)
   private val terminated = CountDownLatch(1)
 
+  // a non-daemon thread, alive until termination: keeps the process alive
+  // (the server's other threads are daemons, as virtual threads always are)
+  @volatile private[httpd] var keepAlive: Thread | Null = null
+
   /** Start serving HTTP requests.
     *
     * @throws IOException if a listener can't be bound
@@ -170,6 +186,10 @@ class HttpServer(
         terminated.countDown()
         throw e
     live.set(acceptors.size)
+    keepAlive = Thread.ofPlatform().name("httpd-server").daemon(false).start: () =>
+      while terminated.getCount > 0 do
+        try terminated.await()
+        catch case _: InterruptedException => ()
     acceptThreads = acceptors.zip(listeners).map: (a, l) =>
       Platform.startThread(s"httpd-accept-${a.localAddress}")(acceptLoop(a, l.tls))
 
