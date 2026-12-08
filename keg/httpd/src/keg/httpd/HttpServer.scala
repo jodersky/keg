@@ -97,7 +97,7 @@ class HttpServer(
 ):
   @volatile private var stopping = false
   private var started = false
-  private var acceptors = Seq.empty[Acceptor]
+  private var acceptors = Seq.empty[ListeningSocket]
   private var socketFiles = Seq.empty[Path] // Unix sockets to delete on stop
   private var acceptThreads = Seq.empty[Thread]
   private val connections = ConcurrentHashMap.newKeySet[Connection]()
@@ -128,7 +128,7 @@ class HttpServer(
     acceptThreads = acceptors.map: a =>
       Platform.startThread(s"httpd-accept-${a.localAddress}")(acceptLoop(a))
 
-  private def bind(l: Listener): Acceptor = l match
+  private def bind(l: Listener): ListeningSocket = l match
     case Listener.Tcp(host, port, backlog) => Platform.listenTcp(host, port, backlog)
     case Listener.Unix(path, backlog) =>
       removeStaleSocket(path)
@@ -161,7 +161,7 @@ class HttpServer(
     */
   def boundAddresses: Seq[SocketAddress] = acceptors.map(_.localAddress)
 
-  private def acceptLoop(acceptor: Acceptor): Unit =
+  private def acceptLoop(acceptor: ListeningSocket): Unit =
     try
       while !stopping do
         permits.acquire()

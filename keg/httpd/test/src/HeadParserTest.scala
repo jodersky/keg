@@ -2,7 +2,6 @@ package keg.httpd
 
 import utest.*
 import java.io.{ByteArrayInputStream, EOFException, InputStream}
-import java.nio.channels.Channels
 import java.nio.charset.StandardCharsets.ISO_8859_1
 import scala.concurrent.duration.*
 
@@ -17,7 +16,7 @@ object HeadParserTest extends TestSuite:
 
   def input(raw: String, bufferSize: Int = 8192, chunk: Int = Int.MaxValue) =
     BufferedInput(
-      Channels.newChannel(TrickleStream(raw.getBytes(ISO_8859_1), chunk)),
+      TestSockets.input(TrickleStream(raw.getBytes(ISO_8859_1), chunk)),
       IoGuard.unchecked(),
       bufferSize
     )
@@ -269,7 +268,7 @@ object HeadParserTest extends TestSuite:
       val watchdog = Watchdog(5.millis)
       watchdog.register(guard)
       try
-        sink.write(java.nio.ByteBuffer.wrap("GET".getBytes)) // partial request
+        sink.write("GET".getBytes, 0, 3) // partial request
         val in = BufferedInput(source, guard)
         setup(in)
         val t0 = System.nanoTime()
@@ -300,7 +299,7 @@ object HeadParserTest extends TestSuite:
         val writer = Thread.ofVirtual().start: () =>
           for b <- get().getBytes(ISO_8859_1) do
             Thread.sleep(5) // the whole request takes longer than 100ms
-            sink.write(java.nio.ByteBuffer.wrap(Array(b)))
+            sink.write(Array(b), 0, 1)
         assert(parser().parseRequest(in).method == "GET")
         writer.join()
       finally

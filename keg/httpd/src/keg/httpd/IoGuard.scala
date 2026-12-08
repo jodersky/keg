@@ -7,10 +7,10 @@ import scala.concurrent.duration.*
 
 /** Enforces a deadline on blocking reads or writes of a connection.
   *
-  * Blocking channel operations have no timeout in Java (SO_TIMEOUT doesn't
-  * apply to channels). Instead, a [[Watchdog]] periodically checks all guards,
-  * and calls `onExpire` when an operation has been in progress past the
-  * deadline. `onExpire` must unblock the operation: closing the channel, or
+  * Blocking socket operations have no timeout of their own (on the JVM,
+  * SO_TIMEOUT doesn't apply to NIO channels). Instead, a [[Watchdog]]
+  * periodically checks all guards, and calls `onExpire` when an operation has
+  * been in progress past the deadline. `onExpire` must unblock the operation: closing the socket, or
   * shutting down its input (so that a response can still be sent). The
   * operation then fails or returns early, which is reported as a
   * [[java.net.SocketTimeoutException]].

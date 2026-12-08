@@ -3,7 +3,7 @@ package keg.httpd
 import utest.*
 import java.io.{InputStream, OutputStream}
 import java.net.{Socket, SocketTimeoutException, URI, UnixDomainSocketAddress}
-import java.nio.channels.{Channels, FileChannel}
+import java.nio.channels.FileChannel
 import java.nio.file.{Files, Path, StandardOpenOption}
 import java.nio.charset.StandardCharsets.ISO_8859_1
 import java.util.concurrent.CountDownLatch
@@ -68,7 +68,7 @@ object ServerTest extends TestSuite:
       val body =
         if headers.get("transfer-encoding").contains("chunked") then
           val s = ChunkedInputStream(
-            BufferedInput(Channels.newChannel(in), IoGuard.unchecked(), bufferSize = if readAhead then 65536 else 1),
+            BufferedInput(TestSockets.input(in), IoGuard.unchecked(), bufferSize = if readAhead then 65536 else 1),
             HeadParserTest.parser(),
             Long.MaxValue
           )
@@ -89,10 +89,10 @@ object ServerTest extends TestSuite:
 
   /** A client of a Unix domain socket. Reads don't time out. */
   class UnixClient(path: Path) extends RawClient:
-    val channel = Platform.connectUnix(path)
-    val in: InputStream = Channels.newInputStream(channel)
-    val out: OutputStream = Channels.newOutputStream(channel)
-    def close(): Unit = channel.close()
+    val socket = Platform.connectUnix(path)
+    val in: InputStream = TestSockets.inputStream(socket)
+    val out: OutputStream = TestSockets.outputStream(socket)
+    def close(): Unit = socket.close()
 
   val tests = Tests:
 

@@ -13,7 +13,7 @@ private[httpd] object Platform:
   def startThread(name: String)(body: => Unit): Thread =
     Thread.ofVirtual().name(name).start(() => body)
 
-  def listenTcp(host: String, port: Int, backlog: Int): Acceptor =
+  def listenTcp(host: String, port: Int, backlog: Int): ListeningSocket =
     val ch = ServerSocketChannel.open()
     try
       ch.setOption(StandardSocketOptions.SO_REUSEADDR, java.lang.Boolean.TRUE)
@@ -22,37 +22,38 @@ private[httpd] object Platform:
       case e: IOException =>
         ch.close()
         throw e
-    ChannelAcceptor(ch, tcp = true)
+    ChannelListener(ch, tcp = true)
 
-  def listenUnix(path: Path, backlog: Int): Acceptor =
+  def listenUnix(path: Path, backlog: Int): ListeningSocket =
     val ch = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
     try ch.bind(UnixDomainSocketAddress.of(path), backlog)
     catch
       case e: IOException =>
         ch.close()
         throw e
-    ChannelAcceptor(ch, tcp = false)
+    ChannelListener(ch, tcp = false)
 
   /** Connect to a Unix domain socket. */
-  def connectUnix(path: Path): Conn = ChannelConn(SocketChannel.open(UnixDomainSocketAddress.of(path)))
+  def connectUnix(path: Path): StreamSocket = ChannelSocket(SocketChannel.open(UnixDomainSocketAddress.of(path)))
 
-  private final class ChannelAcceptor(ch: ServerSocketChannel, tcp: Boolean) extends Acceptor:
+  private final class ChannelListener(ch: ServerSocketChannel, tcp: Boolean) extends ListeningSocket:
     val localAddress: SocketAddress = ch.getLocalAddress
-    def accept(): Conn =
+    def accept(): StreamSocket =
       val s = ch.accept()
       if tcp then s.setOption(StandardSocketOptions.TCP_NODELAY, java.lang.Boolean.TRUE)
-      ChannelConn(s)
+      ChannelSocket(s)
     def close(): Unit = ch.close()
 
-  private final class ChannelConn(ch: SocketChannel) extends Conn:
+  /** Heap buffers are passed to the channel, which copies them through a
+    * temporary direct buffer.
+    */
+  private final class ChannelSocket(ch: SocketChannel) extends StreamSocket:
     val remoteAddress: SocketAddress = ch.getRemoteAddress
-    def read(dst: ByteBuffer): Int = ch.read(dst)
-    def write(src: ByteBuffer): Int = ch.write(src)
-    def write(srcs: Array[ByteBuffer], offset: Int, length: Int): Long = ch.write(srcs, offset, length)
-    def write(srcs: Array[ByteBuffer]): Long = ch.write(srcs)
-    def isOpen: Boolean = ch.isOpen
+    def read(b: Array[Byte], off: Int, len: Int): Int = ch.read(ByteBuffer.wrap(b, off, len))
+    def write(b: Array[Byte], off: Int, len: Int): Int = ch.write(ByteBuffer.wrap(b, off, len))
+    def write(bufs: Array[ByteBuffer], off: Int, len: Int): Long = ch.write(bufs, off, len)
+    def sendFile(file: FileChannel, position: Long, count: Long): Long =
+      file.transferTo(position, count, ch)
     def close(): Unit = ch.close()
     def shutdownInput(): Unit = ch.shutdownInput()
     def shutdownOutput(): Unit = ch.shutdownOutput()
-    def transferFrom(file: FileChannel, position: Long, count: Long): Long =
-      file.transferTo(position, count, ch) // sendfile

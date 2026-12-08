@@ -43,7 +43,7 @@ private[httpd] object Platform:
   def startThread(name: String)(body: => Unit): Thread =
     Thread.ofPlatform().name(name).daemon(true).start(() => body)
 
-  def listenTcp(host: String, port: Int, backlog: Int): Acceptor =
+  def listenTcp(host: String, port: Int, backlog: Int): ListeningSocket =
     val address = InetAddress.getByName(host)
     val family = if address.isInstanceOf[Inet6Address] then socket.AF_INET6 else socket.AF_INET
     val fd = open(family)
@@ -60,7 +60,7 @@ private[httpd] object Platform:
         unistd.close(fd)
         throw e
 
-  def listenUnix(path: Path, backlog: Int): Acceptor =
+  def listenUnix(path: Path, backlog: Int): ListeningSocket =
     val fd = open(socket.AF_UNIX)
     try
       val addr = stackalloc[sockaddr_un]()
@@ -72,7 +72,7 @@ private[httpd] object Platform:
         unistd.close(fd)
         throw e
 
-  def connectUnix(path: Path): Conn =
+  def connectUnix(path: Path): StreamSocket =
     val fd = open(socket.AF_UNIX)
     try
       val addr = stackalloc[sockaddr_un]()
@@ -190,8 +190,8 @@ private[httpd] object Platform:
   private object Fd:
     final val Closed = 1L << 62
 
-  private final class Listening(fd: Fd, val localAddress: SocketAddress, tcp: Boolean) extends Acceptor:
-    def accept(): Conn =
+  private final class Listening(fd: Fd, val localAddress: SocketAddress, tcp: Boolean) extends ListeningSocket:
+    def accept(): StreamSocket =
       while true do
         if !fd.isOpen then throw new AsynchronousCloseException()
         // wait with a timeout, to notice close() on all platforms (on Linux,
@@ -222,38 +222,38 @@ private[httpd] object Platform:
 
     def close(): Unit = fd.close()
 
-  private final class Connected(fd: Fd, val remoteAddress: SocketAddress) extends Conn:
+  private final class Connected(fd: Fd, val remoteAddress: SocketAddress) extends StreamSocket:
 
-    def isOpen: Boolean = fd.isOpen
     def close(): Unit = fd.close()
     def shutdownInput(): Unit = fd.shutdown(socket.SHUT_RD)
     def shutdownOutput(): Unit = fd.shutdown(socket.SHUT_WR)
 
-    def read(dst: ByteBuffer): Int =
-      val len = dst.remaining
+    def read(b: Array[Byte], off: Int, len: Int): Int =
+      checkRange(b.length, off, len)
       if len == 0 then return 0
-      val arr = dst.array()
-      val off = dst.arrayOffset() + dst.position()
       val n = fd.use: f =>
-        var r = unistd.read(f, arr.at(off), len.toCSize).toInt
-        while r < 0 && errno == EINTR do r = unistd.read(f, arr.at(off), len.toCSize).toInt
+        var r = unistd.read(f, b.at(off), len.toCSize).toInt
+        while r < 0 && errno == EINTR do r = unistd.read(f, b.at(off), len.toCSize).toInt
         r
       if n < 0 then throw new IOException(s"read: ${lastError()}")
-      if n == 0 then -1
-      else
-        dst.position(dst.position() + n)
-        n
+      if n == 0 then -1 else n
 
-    def write(src: ByteBuffer): Int = write(Array(src), 0, 1).toInt
+    def write(b: Array[Byte], off: Int, len: Int): Int =
+      checkRange(b.length, off, len)
+      if len == 0 then return 0
+      val n = fd.use: f =>
+        var r = unistd.write(f, b.at(off), len.toCSize).toInt
+        while r < 0 && errno == EINTR do r = unistd.write(f, b.at(off), len.toCSize).toInt
+        r
+      if n < 0 then throw new IOException(s"write: ${lastError()}")
+      n
 
-    def write(srcs: Array[ByteBuffer]): Long = write(srcs, 0, srcs.length)
-
-    def write(srcs: Array[ByteBuffer], offset: Int, length: Int): Long =
-      val count = math.min(length, 64)
+    def write(bufs: Array[ByteBuffer], off: Int, len: Int): Long =
+      val count = math.min(len, 64)
       val iov = stackalloc[iovec](count)
       var i = 0
       while i < count do
-        val b = srcs(offset + i)
+        val b = bufs(off + i)
         val v = iov + i
         if b.hasRemaining then
           v.iov_base = b.array().at(b.arrayOffset() + b.position())
@@ -271,19 +271,24 @@ private[httpd] object Platform:
       var left = n
       i = 0
       while left > 0 && i < count do
-        val b = srcs(offset + i)
+        val b = bufs(off + i)
         val k = math.min(left, b.remaining.toLong).toInt
         b.position(b.position() + k)
         left -= k
         i += 1
       n
 
-    def transferFrom(file: FileChannel, position: Long, count: Long): Long =
+    def sendFile(file: FileChannel, position: Long, count: Long): Long =
       // no sendfile: copy through a buffer
-      val buf = ByteBuffer.allocate(math.min(count, 64 * 1024L).toInt)
-      val n = file.read(buf, position)
+      val buf = new Array[Byte](math.min(count, 64 * 1024L).toInt)
+      val n = file.read(ByteBuffer.wrap(buf), position)
       if n <= 0 then 0
       else
-        buf.flip()
-        while buf.hasRemaining do write(buf)
+        var done = 0
+        while done < n do done += write(buf, done, n - done)
         n
+
+  /** Native pointers into arrays aren't bounds-checked. */
+  private def checkRange(length: Int, off: Int, len: Int): Unit =
+    if off < 0 || len < 0 || len > length - off then
+      throw new IndexOutOfBoundsException(s"range [$off, $off + $len) out of bounds for length $length")

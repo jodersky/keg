@@ -17,7 +17,7 @@ import scala.util.control.NonFatal
   *   - tunnels: per read and write, see [[Tunnel]]
   */
 private[httpd] final class Connection(
-  channel: Conn,
+  socket: StreamSocket,
   handler: (Request, Response) => Unit,
   config: ServerConfig,
   watchdog: Watchdog,
@@ -68,11 +68,11 @@ private[httpd] final class Connection(
     if t != null then t.interrupt()
 
   private def shutdownInput(): Unit =
-    try channel.shutdownInput()
+    try socket.shutdownInput()
     catch case _: IOException => close()
 
   private def close(): Unit =
-    try channel.close()
+    try socket.close()
     catch case _: IOException => ()
 
   def run(): Unit =
@@ -89,9 +89,9 @@ private[httpd] final class Connection(
       close()
 
   private def serve(): Unit =
-    val remote = channel.remoteAddress
-    val in = BufferedInput(channel, readGuard)
-    val out = ConnectionOutput(channel, writeGuard)
+    val remote = socket.remoteAddress
+    val in = BufferedInput(socket, readGuard)
+    val out = ConnectionOutput(socket, writeGuard)
     val parser = HeadParser(config.maxRequestLineSize, config.maxHeaderSize, config.maxHeaderCount)
 
     /** Respond to a request that couldn't be parsed. Best effort. */
@@ -155,7 +155,7 @@ private[httpd] final class Connection(
         config.idleTimeout,
         config.writeTimeout,
         () =>
-          try channel.shutdownOutput()
+          try socket.shutdownOutput()
           catch case _: IOException => (),
         () => close(),
         register
@@ -189,7 +189,7 @@ private[httpd] final class Connection(
         val status = e match
           case _: PayloadTooLargeException => 413
           case _: MalformedRequestException => 400
-          case _: SocketTimeoutException => 408 // (write timeouts have closed the channel)
+          case _: SocketTimeoutException => 408 // (write timeouts have closed the socket)
           case _ =>
             log.log(Level.ERROR, s"error handling ${head.method} ${head.target}", e)
             500

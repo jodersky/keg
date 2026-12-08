@@ -1,15 +1,12 @@
 package keg.httpd
 
-import java.nio.ByteBuffer
-import java.nio.channels.ReadableByteChannel
-
-/** A buffered reader over a connection's input channel.
+/** A buffered reader over a connection's input.
   *
   * One instance lives for the whole connection and is shared by the head
   * parser and the body streams, so that bytes read ahead (e.g. of a pipelined
   * request) are never lost.
   *
-  * Every read from the channel is bounded either by an idle timeout (each read
+  * Every read from the socket is bounded either by an idle timeout (each read
   * may block at most that long) or by a deadline (all reads together must
   * finish before it). Both are enforced by `guard`. Exceeding them throws a
   * [[java.net.SocketTimeoutException]].
@@ -17,12 +14,11 @@ import java.nio.channels.ReadableByteChannel
   * Not thread-safe.
   */
 private[httpd] final class BufferedInput(
-  in: ReadableByteChannel,
+  in: StreamSocket,
   guard: IoGuard = IoGuard.unchecked("read"),
   bufferSize: Int = 8192
 ):
   private val buf = new Array[Byte](bufferSize)
-  private val bb = ByteBuffer.wrap(buf)
   private var pos = 0
   private var lim = 0
 
@@ -80,8 +76,7 @@ private[httpd] final class BufferedInput(
     var n = 0
     while n == 0 do
       if !hasDeadline && idleNanos > 0 then guard.setDeadline(System.nanoTime() + idleNanos)
-      bb.clear()
-      n = guard.guard(0)(in.read(bb))
+      n = guard.guard(0)(in.read(buf, 0, buf.length))
     if n > 0 then
       lim = n
       guard.transferred(n)

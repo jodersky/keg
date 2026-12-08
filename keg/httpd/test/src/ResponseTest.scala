@@ -4,7 +4,7 @@ import utest.*
 import java.io.{ByteArrayInputStream, ByteArrayOutputStream, EOFException, IOException}
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
-import java.nio.channels.{FileChannel, GatheringByteChannel}
+import java.nio.channels.FileChannel
 import java.nio.file.{Files, StandardOpenOption}
 import java.nio.charset.StandardCharsets.ISO_8859_1
 import java.util.concurrent.CountDownLatch
@@ -12,31 +12,40 @@ import scala.concurrent.duration.*
 
 object ResponseTest extends TestSuite:
 
-  /** A channel that collects what is written, and the size of each write
+  /** A socket that collects what is written, and the size of each write
     * (a gathering write counts as one).
     */
-  class Sink extends GatheringByteChannel:
+  class Sink extends TestSockets.Stub:
     val bytes = new ByteArrayOutputStream()
     val writes = collection.mutable.ArrayBuffer.empty[Int]
-    private var open = true
-    private def take(src: ByteBuffer): Int =
-      val n = src.remaining
-      val a = new Array[Byte](n)
-      src.get(a)
-      bytes.write(a)
-      n
-    def write(src: ByteBuffer): Int =
-      val n = take(src)
-      writes += n
-      n
-    def write(srcs: Array[ByteBuffer], offset: Int, length: Int): Long =
+    override def write(b: Array[Byte], off: Int, len: Int): Int =
+      bytes.write(b, off, len)
+      writes += len
+      len
+    override def write(bufs: Array[ByteBuffer], off: Int, len: Int): Long =
       var n = 0L
-      for i <- offset until offset + length do n += take(srcs(i))
+      for i <- off until off + len do
+        val src = bufs(i)
+        n += src.remaining
+        bytes.write(src.array, src.arrayOffset + src.position, src.remaining)
+        src.position(src.limit)
       writes += n.toInt
       n
-    def write(srcs: Array[ByteBuffer]): Long = write(srcs, 0, srcs.length)
-    def isOpen = open
-    def close() = open = false
+    override def sendFile(file: FileChannel, position: Long, count: Long): Long =
+      val buf = ByteBuffer.allocate(math.min(count, 1 << 20).toInt)
+      val n = file.read(buf, position)
+      if n <= 0 then 0 else write(buf.array, 0, n)
+
+  /** A socket whose peer doesn't read: writes block until `released`, then
+    * fail.
+    */
+  class Stuck(released: CountDownLatch) extends TestSockets.Stub:
+    private def block(): Nothing =
+      released.await()
+      throw new IOException("socket closed")
+    override def write(b: Array[Byte], off: Int, len: Int): Int = block()
+    override def write(bufs: Array[ByteBuffer], off: Int, len: Int): Long = block()
+    override def sendFile(file: FileChannel, position: Long, count: Long): Long = block()
 
   class Fixture(
     isHead: Boolean = false,
@@ -519,15 +528,7 @@ object ResponseTest extends TestSuite:
     test("minimum write rate"):
       // a client that doesn't read: writes block until the channel is closed
       val released = new CountDownLatch(1)
-      val stuck = new GatheringByteChannel:
-        def write(src: ByteBuffer): Int =
-          released.await()
-          throw new IOException("socket closed")
-        def write(srcs: Array[ByteBuffer], offset: Int, length: Int): Long =
-          write(srcs(offset)).toLong
-        def write(srcs: Array[ByteBuffer]): Long = write(srcs(0)).toLong
-        def isOpen = true
-        def close() = ()
+      val stuck = Stuck(released)
       val guard = IoGuard("write", () => released.countDown())
       val watchdog = Watchdog(10.millis)
       watchdog.register(guard)
@@ -559,15 +560,7 @@ object ResponseTest extends TestSuite:
       test("watchdog unblocks a stuck write"):
         val released = new CountDownLatch(1)
         // a socket whose peer doesn't read: blocks until closed
-        val stuck = new GatheringByteChannel:
-          def write(src: ByteBuffer): Int =
-            released.await()
-            throw new IOException("socket closed")
-          def write(srcs: Array[ByteBuffer], offset: Int, length: Int): Long =
-            write(srcs(offset)).toLong
-          def write(srcs: Array[ByteBuffer]): Long = write(srcs(0)).toLong
-          def isOpen = true
-          def close() = ()
+        val stuck = Stuck(released)
         val guard = IoGuard("write", () => released.countDown())
         val watchdog = Watchdog(10.millis)
         watchdog.register(guard)

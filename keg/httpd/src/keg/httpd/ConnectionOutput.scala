@@ -2,7 +2,7 @@ package keg.httpd
 
 import java.io.EOFException
 import java.nio.ByteBuffer
-import java.nio.channels.{FileChannel, GatheringByteChannel}
+import java.nio.channels.FileChannel
 
 /** A connection's output buffer.
   *
@@ -13,12 +13,12 @@ import java.nio.channels.{FileChannel, GatheringByteChannel}
   *
   * Not thread-safe.
   *
-  * @param socket the connection's channel
+  * @param socket the connection's socket
   * @param guard enforces write deadlines
   * @param size the size of the buffer
   */
 private[httpd] final class ConnectionOutput(
-  socket: GatheringByteChannel,
+  socket: StreamSocket,
   guard: IoGuard = IoGuard.unchecked("write"),
   val size: Int = ConnectionOutput.DefaultSize
 ):
@@ -52,8 +52,7 @@ private[httpd] final class ConnectionOutput(
   def send(): Unit =
     if end > 0 then
       _sends += 1
-      val bb = slice(0, end)
-      while bb.hasRemaining do write(bb)
+      writeFully(buf, 0, end)
     end = 0
 
   def flush(): Unit = send()
@@ -63,13 +62,10 @@ private[httpd] final class ConnectionOutput(
     * Only for bytes that must precede data that is still being buffered, e.g.
     * `100 Continue` while a response is being written.
     */
-  def writeDirect(b: Array[Byte]): Unit =
-    val bb = ByteBuffer.wrap(b)
-    while bb.hasRemaining do write(bb)
+  def writeDirect(b: Array[Byte]): Unit = writeFully(b, 0, b.length)
 
   /** Send pending bytes, then `count` bytes of `file` from `position`,
-    * without copying them through the buffer where possible (the channel's
-    * `transferTo`, i.e. sendfile for sockets).
+    * without copying them through the buffer where possible (sendfile).
     *
     * @throws EOFException if the file ends before `count` bytes
     */
@@ -79,10 +75,7 @@ private[httpd] final class ConnectionOutput(
     var pos = position
     val end = position + count
     while pos < end do
-      val n = guard.guard(end - pos):
-        socket match
-          case c: Conn => c.transferFrom(file, pos, end - pos)
-          case other => file.transferTo(pos, end - pos, other)
+      val n = guard.guard(end - pos)(socket.sendFile(file, pos, end - pos))
       guard.transferred(n)
       if n == 0 && pos >= file.size() then
         throw new EOFException(s"file ended after ${pos - position} of $count bytes")
@@ -98,7 +91,10 @@ private[httpd] final class ConnectionOutput(
       if !bufs(i).hasRemaining then i += 1
       else if i == bufs.length - 1 then
         // a plain write is cheaper than writev with one buffer
-        write(bufs(i))
+        val b = bufs(i)
+        val n = guard.guard(b.remaining)(socket.write(b.array, b.arrayOffset + b.position, b.remaining))
+        guard.transferred(n)
+        b.position(b.position + n)
       else
         var remaining = 0L
         var j = i
@@ -107,8 +103,13 @@ private[httpd] final class ConnectionOutput(
           j += 1
         guard.transferred(guard.guard(remaining)(socket.write(bufs, i, bufs.length - i)))
 
-  private def write(bb: ByteBuffer): Unit =
-    guard.transferred(guard.guard(bb.remaining)(socket.write(bb)))
+  private def writeFully(b: Array[Byte], off: Int, len: Int): Unit =
+    var pos = off
+    val end = off + len
+    while pos < end do
+      val n = guard.guard(end - pos)(socket.write(b, pos, end - pos))
+      guard.transferred(n)
+      pos += n
 
   /** Drop pending bytes. */
   def discard(): Unit = end = 0
