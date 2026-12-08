@@ -158,16 +158,6 @@ object sandbox extends ScalaModule:
 
   def mvnDeps = Seq(thirdparty.scalatags)
 
-object bench extends ScalaModule with mill.contrib.jmh.JmhModule:
-  def scalaVersion = scala3
-  def jmhCoreVersion = "1.37"
-  def moduleDeps = Seq(keg.jvm)
-
-  def mvnDeps = super.mvnDeps() ++ Seq(
-    thirdparty.upickle,
-    thirdparty.requests
-  )
-
 // object examples extends Module:
 trait ExampleModule extends ScalaModule:
   def scalaVersion = scala3

@@ -84,7 +84,7 @@ private[httpd] final class ConnectionOutput(
       var pos = position
       val end = position + count
       while pos < end do
-        val n = guard.guard(end - pos)(socket.sendFile(file, pos, end - pos))
+        val n = closed(guard.guard(end - pos)(socket.sendFile(file, pos, end - pos)))
         guard.transferred(n)
         if n == 0 && pos >= file.size() then
           throw new EOFException(s"file ended after ${pos - position} of $count bytes")
@@ -101,7 +101,7 @@ private[httpd] final class ConnectionOutput(
       else if i == bufs.length - 1 then
         // a plain write is cheaper than writev with one buffer
         val b = bufs(i)
-        val n = guard.guard(b.remaining)(socket.write(b.array, b.arrayOffset + b.position, b.remaining))
+        val n = closed(guard.guard(b.remaining)(socket.write(b.array, b.arrayOffset + b.position, b.remaining)))
         guard.transferred(n)
         b.position(b.position + n)
       else
@@ -110,13 +110,13 @@ private[httpd] final class ConnectionOutput(
         while j < bufs.length do
           remaining += bufs(j).remaining
           j += 1
-        guard.transferred(guard.guard(remaining)(socket.write(bufs, i, bufs.length - i)))
+        guard.transferred(closed(guard.guard(remaining)(socket.write(bufs, i, bufs.length - i))))
 
   private def writeFully(b: Array[Byte], off: Int, len: Int): Unit =
     var pos = off
     val end = off + len
     while pos < end do
-      val n = guard.guard(end - pos)(socket.write(b, pos, end - pos))
+      val n = closed(guard.guard(end - pos)(socket.write(b, pos, end - pos)))
       guard.transferred(n)
       pos += n
 
@@ -161,3 +161,12 @@ private[httpd] final class ConnectionOutput(
 
 private[httpd] object ConnectionOutput:
   final val DefaultSize = 16 * 1024
+
+/** Run a socket operation; a failure other than a timeout means the
+  * connection is gone (closed by the client, reset).
+  */
+private[httpd] inline def closed[A](inline op: => A): A =
+  try op
+  catch
+    case e: (java.net.SocketTimeoutException | ConnectionClosedException) => throw e
+    case e: java.io.IOException => throw ConnectionClosedException(s"connection closed: ${e.getMessage}", e)

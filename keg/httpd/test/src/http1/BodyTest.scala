@@ -4,7 +4,7 @@ package http1
 import keg.httpd.exchange.*
 
 import utest.*
-import java.io.{EOFException, IOException, InputStream}
+import java.io.{IOException, InputStream}
 import java.net.{InetSocketAddress, SocketTimeoutException}
 import java.nio.charset.StandardCharsets.ISO_8859_1
 import scala.concurrent.duration.*
@@ -66,7 +66,7 @@ object BodyTest extends TestSuite:
         assert(in.read() == ' ')
       test("truncated"):
         val s = FixedLengthInputStream(input("abc"), 5)
-        assertThrows[EOFException](readAll(s))
+        assertThrows[ConnectionClosedException](readAll(s))
         assert(s.broken)
         assertThrows[IOException](s.read())
       test("readNBytes"):
@@ -147,7 +147,7 @@ object BodyTest extends TestSuite:
           val raw = "3\r\nabc\r\n0\r\na: b\r\n\r\n"
           for i <- 0 until raw.length do
             val s = chunked(raw.take(i))
-            assertThrows[EOFException](readAll(s))
+            assertThrows[ConnectionClosedException](readAll(s))
 
       test("too large"):
         test("checked before reading data"):

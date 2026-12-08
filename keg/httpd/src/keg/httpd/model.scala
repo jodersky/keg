@@ -148,6 +148,14 @@ class MalformedRequestException(message: String)
   */
 class StreamResetException(message: String) extends java.io.IOException(message)
 
+/** The connection failed while the server was reading the request or writing
+  * the response: the client closed it (e.g. a closed browser tab) or it was
+  * reset. Nothing more can be read or sent; the server doesn't log it as an
+  * error.
+  */
+class ConnectionClosedException(message: String, cause: Throwable | Null = null)
+    extends java.io.IOException(message, cause)
+
 /** Mutable interface for sending responses.
   *
   * A response is a state machine:

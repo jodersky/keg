@@ -1,0 +1,4 @@
+package build.bench
+
+// Benchmarks: JMH micro benchmarks (`jmh`) and load tests of whole servers
+// (`loadtest`).

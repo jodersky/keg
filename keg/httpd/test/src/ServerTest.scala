@@ -188,6 +188,38 @@ object ServerTest extends TestSuite:
           assert(c.readResponse()._1 == "HTTP/1.1 500 Internal Server Error")
           assert(c.closed)
 
+      // the client is gone: the handler sees ConnectionClosedException, which
+      // the server doesn't log as an error
+      def failure(handler: (Request, Response) => Unit)(client: Client => Unit): Throwable =
+        val failed = java.util.concurrent.CompletableFuture[Throwable]()
+        val h: (Request, Response) => Unit = (req, res) =>
+          try handler(req, res)
+          catch
+            case e: Throwable =>
+              failed.complete(e)
+              throw e
+        withServer(h): server =>
+          client(Client(server.port))
+          failed.get(5, java.util.concurrent.TimeUnit.SECONDS)
+
+      test("client closes during the response"):
+        val e = failure { (_, res) =>
+          val out = res.body()
+          val chunk = new Array[Byte](64 * 1024)
+          for _ <- 1 to 10_000 do out.write(chunk) // until the connection fails
+        } { c =>
+          c.send("GET / HTTP/1.1\r\nhost: x\r\n\r\n")
+          c.close()
+        }
+        assert(e.isInstanceOf[ConnectionClosedException])
+
+      test("client closes during the request body"):
+        val e = failure((req, _) => req.body().readAllBytes()) { c =>
+          c.send("POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 10\r\n\r\nabc")
+          c.socket.shutdownOutput()
+        }
+        assert(e.isInstanceOf[ConnectionClosedException])
+
     test("100-continue"):
       withServer(): server =>
         val c = Client(server.port)

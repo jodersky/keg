@@ -117,7 +117,8 @@ private[httpd] object Exchange:
   ): Boolean =
     try handler(req, res)
     catch
-      case e: StreamResetException =>
+      case e @ (_: StreamResetException | _: ConnectionClosedException) =>
+        // the client is gone: nothing to answer, and not a server error
         log.log(Level.DEBUG, s"$method $target: ${e.getMessage}")
         return false
       case NonFatal(e) =>

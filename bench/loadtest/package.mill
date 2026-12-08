@@ -1,0 +1,21 @@
+package build.bench.loadtest
+
+import mill.*
+import mill.scalalib.*
+
+// The servers under test, in one jar: bare httpd, Undertow and Netty, and keg
+// on httpd. The load tests themselves are driven by `run.py`, see readme.md.
+//
+//   ./mill show bench.loadtest.assembly
+object `package` extends ScalaModule:
+  def scalaVersion = build.scala3
+  def scalacOptions = Seq("-deprecation", "-feature", "-unchecked")
+  def moduleDeps = Seq(build.keg.jvm)
+  def mvnDeps = Seq(
+    build.thirdparty.upickle,
+    build.thirdparty.undertow,
+    build.thirdparty.jbossThreads,
+    build.thirdparty.nettyHttp,
+    build.thirdparty.nettyHttp2,
+    build.thirdparty.nettyEpoll
+  )

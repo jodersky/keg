@@ -1,7 +1,6 @@
 package keg.httpd
 package http1
 
-import java.io.EOFException
 import keg.httpd.exchange.BodyInputStream
 import keg.httpd.io.BufferedInput
 import Syntax.*
@@ -23,7 +22,7 @@ private[httpd] final class FixedLengthInputStream(in: BufferedInput, length: Lon
   protected def readBody(buf: Array[Byte], off: Int, len: Int): Int =
     if remaining == 0 then return -1
     val n = in.read(buf, off, math.min(len, remaining).toInt)
-    if n == -1 then throw new EOFException("connection closed before the end of the body")
+    if n == -1 then throw ConnectionClosedException("connection closed before the end of the body")
     remaining -= n
     n
 
@@ -75,7 +74,7 @@ private[httpd] final class ChunkedInputStream(
   override def available(): Int =
     if remaining > 0 then math.min(in.buffered, remaining).toInt else 0
 
-  private def eof() = new EOFException("connection closed before the end of the body")
+  private def eof() = ConnectionClosedException("connection closed before the end of the body")
   private def malformed(msg: String) = new MalformedRequestException(msg)
 
   private def readByte(): Int =
@@ -131,6 +130,7 @@ private[httpd] final class ChunkedInputStream(
     try _trailers = fields.parseFields(in)
     catch
       case e: RequestHeadException => throw malformed("invalid trailers: " + e.getMessage)
+      case _: java.io.EOFException => throw eof()
 
 private[httpd] object ChunkedInputStream:
   final val MaxExtensionLength = 4096

@@ -1,0 +1,17 @@
+package build.bench.jmh
+
+import mill.*
+import mill.scalalib.*
+
+// JMH micro benchmarks, e.g.:
+//
+//   ./mill bench.jmh.runJmh
+object `package` extends ScalaModule with mill.contrib.jmh.JmhModule:
+  def scalaVersion = build.scala3
+  def jmhCoreVersion = "1.37"
+  def moduleDeps = Seq(build.keg.jvm)
+
+  def mvnDeps = super.mvnDeps() ++ Seq(
+    build.thirdparty.upickle,
+    build.thirdparty.requests
+  )

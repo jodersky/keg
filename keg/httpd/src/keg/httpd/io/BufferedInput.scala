@@ -77,7 +77,7 @@ private[httpd] final class BufferedInput(
     var n = 0
     while n == 0 do
       if !hasDeadline && idleNanos > 0 then guard.setDeadline(System.nanoTime() + idleNanos)
-      n = guard.guard(0)(in.read(buf, 0, buf.length))
+      n = closed(guard.guard(0)(in.read(buf, 0, buf.length)))
     if n > 0 then
       lim = n
       guard.transferred(n)
