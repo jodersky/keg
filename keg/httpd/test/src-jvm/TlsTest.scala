@@ -251,10 +251,14 @@ object TlsTest extends TestSuite:
           assert(known.readResponse()._2("x-peer") == "CN=client")
           val anonymous = TlsClient(port)
           // TLS 1.3: the client's handshake completes before the server
-          // checks its certificate; the failure shows on the first read
-          anonymous.send("GET / HTTP/1.1\r\nhost: x\r\n\r\n")
-          val e = assertThrows[SSLException](anonymous.readResponse())
-          assert(e.getMessage.contains("certificate_required"))
+          // checks its certificate; the failure shows on the first read, or
+          // on the first write if the server has already closed
+          val e = assertThrows[java.io.IOException]:
+            anonymous.send("GET / HTTP/1.1\r\nhost: x\r\n\r\n")
+            anonymous.readResponse()
+          e match
+            case _: SSLException => assert(e.getMessage.contains("certificate_required"))
+            case _ => assert(e.isInstanceOf[java.net.SocketException])
 
     test("handshake failures"):
       test("ALPN without a protocol we speak"):
