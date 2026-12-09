@@ -1,7 +1,6 @@
 package build.examples.transports
 
 import mill.scalalib.*
-import mill.scalanativelib.*
 
 object `package` extends mill.Module:
 
@@ -12,10 +11,3 @@ object `package` extends mill.Module:
 
     def serverExecutable = assembly()
 
-  object native extends build.UsageExampleModule with ScalaModule with ScalaNativeModule:
-    def moduleDir = super.moduleDir / os.up
-    def scalaVersion = build.scala3
-    def scalaNativeVersion = build.scalaNative
-    def moduleDeps = Seq(build.keg.native)
-
-    def serverExecutable = nativeLink()

@@ -11,17 +11,17 @@ package app
 //
 // Out-of-the-box, keg comes with two transports:
 //
-// 1. `keg.transport.httpd.HttpdTransport`, based on httpd, an HTTP/1.1
-//    server written for keg: blocking I/O with a (virtual) thread per
+// 1. `keg.transport.httpd.HttpdTransport`, based on keg-httpd, an HTTP/1.1 and
+//    HTTP/2 server written for keg: blocking I/O with a (virtual) thread per
 //    connection, websockets, and protection against misbehaving clients
 //    (timeouts, minimum data rates, size limits). It runs on the JVM and on
 //    Scala Native; HTTPS is only available on the JVM.
 //
 //    This transport is the **default on both platforms**.
 //
-// 1. `keg.transport.UndertowTransport`, based on the Undertow webserver. This
+// 2. `keg.transport.UndertowTransport`, based on the Undertow webserver. This
 //    is a very stable and feature-complete webserver for Java. Unfortunately
-//    however, it does not work with ScalaNative and also has issues when built
+//    however, it does not work with Scala Native and also has issues when built
 //    as a GraalVM native image.
 //
 // Here is a more detailed comparison of the transports:
@@ -29,15 +29,15 @@ package app
 // | feature    | HttpdTransport | UndertowTransport |
 // |------------|----------------|-------------------|
 // | HTTP/1.1   | yes            | yes               |
-// | HTTP/2.0   | no             | yes               |
+// | HTTP/2.0   | yes            | yes               |
 // | HTTPS      | only on JVM    | yes               |
 // | websockets | yes            | yes               |
 // | JVM        | yes            | yes               |
 // | native     | yes            | no                |
 //
 // You can switch out the transport simply by passing it as an argument to
-// `keg.Server`. For example, here we explicitly tell keg to use httpd (on the
-// JVM, `keg.transport.UndertowTransport` works the same way):
+// `keg.Server`. For example, here we tell keg to use Undertow instead of the
+// default, httpd (this only works on the JVM):
 //snippet:start
 @keg.get("/hello")
 def hello() =
@@ -47,7 +47,7 @@ val routes = keg.routes()
 
 val server = keg.Server(
   routes,
-  transport = keg.transport.httpd.HttpdTransport
+  transport = keg.transport.UndertowTransport
 )
 //snippet:end
 /* usage snippet
