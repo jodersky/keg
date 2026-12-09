@@ -102,6 +102,16 @@ case class Server(
           throw AbortException(403, "Cross-origin websocket handshake rejected")
         case response => response
     catch
+      // the client is gone, or too slow: nothing to answer. httpd handles
+      // them (and doesn't log them as errors).
+      case e @ (_: keg.httpd.ConnectionClosedException | _: keg.httpd.StreamResetException |
+          _: keg.httpd.IoTimeoutException) =>
+        throw e
+      // the client's fault, any client can cause them: answered like an abort
+      case e: keg.httpd.PayloadTooLargeException =>
+        recovery.invoke(req, AbortException(413, s"Request body exceeds the maximum size of ${e.limit} bytes"), Some(ep))
+      case e: keg.httpd.MalformedRequestException =>
+        recovery.invoke(req, AbortException(400, s"Malformed request body: ${e.getMessage}"), Some(ep))
       case scala.util.control.NonFatal(e) =>
         recovery.invoke(req, e, Some(ep))
 
