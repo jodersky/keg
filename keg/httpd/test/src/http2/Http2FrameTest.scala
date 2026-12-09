@@ -217,6 +217,44 @@ object Http2FrameTest extends TestSuite:
           val r = c.response(1)
           assert(r.body == "x")
           assert(r.trailers == Seq("x-echo" -> "42"))
+      test("full duplex: one thread reads, another writes"):
+        // as in bidirectional streaming (e.g. gRPC): each chunk is answered
+        // while the request is still open, by a thread other than the reader
+        val handler: (Request, Response) => Unit = (req, res) =>
+          val in = req.body()
+          val out = res.body()
+          val chunks = java.util.concurrent.LinkedBlockingQueue[Array[Byte]]()
+          val writer = Thread: () =>
+            var chunk = chunks.take()
+            while chunk.nonEmpty do
+              out.write(new String(chunk, ISO_8859_1).toUpperCase.getBytes(ISO_8859_1))
+              out.flush()
+              chunk = chunks.take()
+            res.trailer("x-status", "0")
+            out.close()
+          writer.start()
+          val buf = new Array[Byte](64)
+          var n = in.read(buf)
+          while n != -1 do
+            chunks.put(java.util.Arrays.copyOf(buf, n))
+            n = in.read(buf)
+          chunks.put(Array.emptyByteArray)
+          writer.join() // the exchange ends when the handler returns
+        withH2(handler): server =>
+          val c = Client(server.port)
+          c.request(1, "POST", end = false)
+          for i <- 1 to 5 do
+            c.data(1, s"m$i", end = false)
+            if i == 1 then
+              val head = c.next()
+              assert(head.tpe == HeadersType && !head.has(EndStream))
+              assert(c.decode(head).contains(":status" -> "200"))
+            // answered before the next chunk is sent
+            assert(new String(c.readData(1, 2), ISO_8859_1) == s"M$i")
+          c.data(1, "", end = true)
+          val trailers = c.next()
+          assert(trailers.tpe == HeadersType && trailers.id == 1 && trailers.has(EndStream))
+          assert(c.decode(trailers) == Seq("x-status" -> "0"))
       test("100 continue"):
         withH2(): server =>
           val c = Client(server.port)
