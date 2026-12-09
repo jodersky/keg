@@ -181,6 +181,14 @@ object ServerTest extends TestSuite:
           assert(c.readResponse()._1 == "HTTP/1.1 408 Request Timeout")
           assert(c.closed)
 
+      test("handler's own timeout"):
+        // e.g. a call to another service: the server's fault, not the client's
+        withServer((_, _) => throw SocketTimeoutException("upstream")): server =>
+          val c = Client(server.port)
+          c.send("GET / HTTP/1.1\r\nhost: x\r\n\r\n")
+          assert(c.readResponse()._1 == "HTTP/1.1 500 Internal Server Error")
+          assert(c.closed)
+
       test("incomplete response"):
         withServer((_, res) => res.header("a", "b")): server =>
           val c = Client(server.port)

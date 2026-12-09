@@ -3,7 +3,6 @@ package exchange
 
 import java.io.IOException
 import java.lang.System.Logger.Level
-import java.net.SocketTimeoutException
 import java.nio.channels.FileChannel
 import scala.concurrent.duration.Duration
 import scala.util.control.NonFatal
@@ -125,7 +124,9 @@ private[httpd] object Exchange:
         val status = e match
           case _: PayloadTooLargeException => 413
           case _: MalformedRequestException => 400
-          case _: SocketTimeoutException => 408 // (write timeouts have closed the socket)
+          // the server's own timeouts, not the handler's (write timeouts have
+          // closed the socket)
+          case _: IoTimeoutException => 408
           case _ =>
             log.log(Level.ERROR, s"error handling $method $target", e)
             500

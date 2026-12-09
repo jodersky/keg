@@ -2,7 +2,6 @@ package keg.httpd
 package io
 
 import java.io.IOException
-import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 import scala.concurrent.duration.*
 
@@ -68,7 +67,7 @@ private[httpd] final class IoGuard(what: String, onExpire: () => Unit):
   /** Record bytes transferred by an operation. */
   def transferred(n: Long): Unit = bytes += n
 
-  private def timeout() = new SocketTimeoutException(s"$what $reason")
+  private def timeout() = new IoTimeoutException(s"$what $reason")
 
   /** Run a blocking operation under the deadline and minimum rate.
     *

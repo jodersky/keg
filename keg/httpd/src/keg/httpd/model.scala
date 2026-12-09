@@ -142,6 +142,13 @@ class PayloadTooLargeException(val limit: Long)
 class MalformedRequestException(message: String)
     extends java.io.IOException(message)
 
+/** A read or write of the connection exceeded its timeout, or ran below its
+  * minimum rate. A `SocketTimeoutException`, as documented for body streams;
+  * the subclass tells the server's timeouts apart from those of the
+  * application's own I/O (e.g. a call to another service), which are errors.
+  */
+class IoTimeoutException(message: String) extends java.net.SocketTimeoutException(message)
+
 /** HTTP/2: the request's stream was reset, by the client (it cancelled the
   * request) or by the server (the client broke the protocol). Nothing more
   * can be read or sent; the server doesn't log it as an error.
