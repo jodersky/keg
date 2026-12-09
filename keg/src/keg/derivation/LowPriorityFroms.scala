@@ -21,11 +21,10 @@ trait LowPriorityFroms extends BaseApi:
     def fromRequest(req: Request, ctx: Context): Result[A] =
       try
         // read the body first, see jsonValueFromRequest
-        val obj = upickle.default.read[A](req.bytes(limits.maxBodySize))
+        val obj = upickle.default.read[A](req.bytes(keg.model.BodyOptions(maxSize = limits.maxBodySize)))
         Result.Continue(obj)
       catch
-        case e: keg.main.AbortException => Result.Abort(e.code, e.message) // e.g. too large
         case e: upickle.core.AbortException =>
           Result.Abort(400, s"Invalid JSON: ${e.getMessage}")
         case e: Exception =>
-          Result.Abort(400, s"Error reading request body: ${e.getMessage}")
+          bodyFailure(e, s"Error reading request body: ${e.getMessage}")

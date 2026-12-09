@@ -1,51 +1,34 @@
 import utest.*
-import keg.model.Request
+import keg.model.{BodyOptions, Request}
 
+/** The body helpers pass their options on; the server enforces them (see
+  * HttpdTest and BodyLimitTest).
+  */
 object RequestBodyTest extends TestSuite:
 
-  def request(body: String, contentLength: Option[Long] = None, getBody: Option[() => java.io.InputStream] = None) =
+  def request(body: BodyOptions => java.io.InputStream) =
     Request(
       method = "POST",
       target = "/",
-      headers = keg.util.MultiDict(contentLength.map(l => "content-length" -> Seq(l.toString)).toMap),
+      headers = keg.util.MultiDict.empty,
       pathParams = Map.empty,
       remainingPathSegments = IndexedSeq.empty,
       cookies = Map.empty,
       session = Map.empty,
       flash = Map.empty,
-      getBody = getBody.getOrElse(() => java.io.ByteArrayInputStream(body.getBytes("UTF-8"))),
+      body = body,
       remoteIp = java.net.InetAddress.getLoopbackAddress,
       clientCertificate = None
     )
 
   val tests = Tests:
-    test("a body within the limit is read completely"):
-      assert(request("x" * 10).text(maxSize = 10) == "x" * 10)
-      assert(request("abc").bytes(maxSize = 10).toSeq == "abc".getBytes.toSeq)
+    test("text and bytes read the whole body, with the options given"):
+      var seen = List.empty[BodyOptions]
+      val req = request: options =>
+        seen ::= options
+        java.io.ByteArrayInputStream("héllo".getBytes("UTF-8"))
+      assert(req.text() == "héllo")
+      assert(req.bytes(BodyOptions(maxSize = 10)).toSeq == "héllo".getBytes("UTF-8").toSeq)
+      assert(req.text(charset = "ISO-8859-1") == String("héllo".getBytes("UTF-8"), "ISO-8859-1"))
+      assert(seen.reverse == List(BodyOptions(), BodyOptions(maxSize = 10), BodyOptions()))
 
-    test("a body over the limit throws instead of being truncated"):
-      val e = assertThrows[keg.AbortException](request("x" * 11).text(maxSize = 10))
-      assert(e.code == 413)
-      assertThrows[keg.AbortException](request("x" * 11).bytes(maxSize = 10))
-
-    test("byte-by-byte reads are limited too"):
-      val in = request("x" * 11).body(maxSize = 10)
-      for _ <- 0 until 10 do assert(in.read() == 'x')
-      assert(assertThrows[keg.AbortException](in.read()).code == 413)
-
-    test("readNBytes is limited too"):
-      // asking for less than the limit doesn't look further
-      assert(request("x" * 20).body(maxSize = 10).readNBytes(5).length == 5)
-      // up to the limit: fine if the body ends there, 413 if it doesn't
-      assert(request("x" * 10).body(maxSize = 10).readNBytes(100).length == 10)
-      val in = request("x" * 11).body(maxSize = 10)
-      assert(assertThrows[keg.AbortException](in.readNBytes(100)).code == 413)
-
-    test("a too large Content-Length is rejected before reading"):
-      val neverRead = () => throw java.lang.AssertionError("the body must not be read")
-      val e = assertThrows[keg.AbortException](
-        request("", contentLength = Some(11), getBody = Some(neverRead)).body(maxSize = 10))
-      assert(e.code == 413)
-
-    test("a Content-Length within the limit is fine"):
-      assert(request("x" * 10, contentLength = Some(10)).text(maxSize = 10) == "x" * 10)

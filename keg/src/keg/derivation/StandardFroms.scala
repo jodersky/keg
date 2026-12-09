@@ -1,6 +1,6 @@
 package keg.derivation
 
-import keg.model.Request
+import keg.model.{BodyOptions, HttpExchangeResponse, Request}
 import keg.model.Response
 import keg.model.WsResponse
 import keg.model.RawResponse
@@ -18,7 +18,7 @@ import java.io.InputStream
   *   together
   */
 case class BodyLimits(
-    maxBodySize: Long = Request.DefaultMaxBodySize,
+    maxBodySize: Long = 30 * 1024,
     maxFormSize: Long = 30 * 1024,
     maxUploadSize: Long = 100 * 1024 * 1024
 )
@@ -92,7 +92,7 @@ trait StandardFroms extends LowPriorityFroms:
 
       try
         keg.forms.FormParser.tryParse(
-          req.getBody(),
+          req.body(formBodyOptions),
           req.headers.get("content-type").getOrElse("application/x-www-form-urlencoded"),
           visitor,
           maxSize = limits.maxFormSize,
@@ -108,6 +108,11 @@ trait StandardFroms extends LowPriorityFroms:
         // TODO: make this error handling more robust
         Result.Abort(400, "Multipart form data is not supported by this endpoint")
 
+  /** Forms: the parser checks the limits of each part, `limits.maxFormSize`
+    * and `limits.maxUploadSize`; together they bound the whole body.
+    */
+  private def formBodyOptions = BodyOptions(maxSize = limits.maxFormSize + limits.maxUploadSize)
+
   /** Directory for storing uploaded files. */
   def uploadDir: java.nio.file.Path = keg.model.UploadFormData.defaultDir
 
@@ -115,7 +120,7 @@ trait StandardFroms extends LowPriorityFroms:
     def fromRequest(req: Request, ctx: Context): Result[keg.model.UploadFormData] =
       val visitor = new keg.model.UploadFormData.Builder(uploadDir)
       keg.forms.FormParser.tryParse(
-        req.getBody(),
+        req.body(formBodyOptions),
         req.headers.get("content-type").getOrElse("application/x-www-form-urlencoded"),
         visitor,
         maxSize = limits.maxFormSize,
@@ -130,32 +135,24 @@ trait StandardFroms extends LowPriorityFroms:
 
   given StringFromRequest: FromRequest[String] with
     def fromRequest(req: Request, ctx: Context): Result[String] =
-      try
-        val text = req.text(limits.maxBodySize)
-        Result.Continue(text)
-      catch
-        case e: keg.main.AbortException => Result.Abort(e.code, e.message) // e.g. too large
-        case _: Exception => Result.Abort(400, "Invalid request body")
+      try Result.Continue(req.text(BodyOptions(maxSize = limits.maxBodySize)))
+      catch case e: Exception => bodyFailure(e, "Invalid request body")
 
   given ByteArrayFromRequest: FromRequest[Array[Byte]] with
     def fromRequest(req: Request, ctx: Context): Result[Array[Byte]] =
-      try Result.Continue(req.bytes(limits.maxBodySize))
-      catch
-        case e: keg.main.AbortException => Result.Abort(e.code, e.message) // e.g. too large
-        case _: Exception => Result.Abort(400, "Invalid request body")
+      try Result.Continue(req.bytes(BodyOptions(maxSize = limits.maxBodySize)))
+      catch case e: Exception => bodyFailure(e, "Invalid request body")
 
   given ReadableFromRequest: FromRequest[geny.Readable] with
     def fromRequest(req: Request, ctx: Context): Result[geny.Readable] =
       val readable = new geny.Readable:
-        def readBytesThrough[T](f: InputStream => T): T = f(req.body(limits.maxBodySize))
+        def readBytesThrough[T](f: InputStream => T): T = f(req.body(BodyOptions(maxSize = limits.maxBodySize)))
       Result.Continue(readable)
 
   given InputStreamFromRequest: FromRequest[InputStream] with
     def fromRequest(req: Request, ctx: Context): Result[InputStream] =
-      try Result.Continue(req.body(limits.maxBodySize))
-      catch
-        case e: keg.main.AbortException => Result.Abort(e.code, e.message) // e.g. too large
-        case _: Exception => Result.Abort(400, "Invalid request body")
+      try Result.Continue(req.body(BodyOptions(maxSize = limits.maxBodySize)))
+      catch case e: Exception => bodyFailure(e, "Invalid request body")
 
   given dataToResponse: ToResponse[Data] with
     def toResponse(data: Data, ctx: Context): RawResponse = Response(data)
@@ -172,6 +169,9 @@ trait StandardFroms extends LowPriorityFroms:
 
   given wsToResponse: ToResponse[WsResponse] with
     def toResponse(ws: WsResponse, ctx: Context) = ws
+
+  given exchangeToResponse: ToResponse[HttpExchangeResponse] with
+    def toResponse(exchange: HttpExchangeResponse, ctx: Context) = exchange
 
   given RawResponseToResponse: ToResponse[keg.model.RawResponse] with
     def toResponse(response: keg.model.RawResponse, ctx: Context): RawResponse = response

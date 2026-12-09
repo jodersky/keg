@@ -52,7 +52,7 @@ object smallLimits extends keg.Api:
 
 object BodyLimitTest extends TestSuite:
 
-  val limit = keg.model.Request.DefaultMaxBodySize.toInt
+  val limit = keg.BodyLimits().maxBodySize.toInt
 
   def withServer[T](f: Int => T): T =
     val server = keg.Server(bodyLimitApp.routes ++ smallLimits.routes, listeners = Seq(keg.Listener.Http("localhost", 0)))
@@ -82,8 +82,9 @@ object BodyLimitTest extends TestSuite:
         assert(post(port, "/json", json) == (200, (limit - 2).toString))
 
     test("bodies over the limit are rejected with 413, not truncated"):
+      // (not /raw: `req.text()` has the server's limits)
       withServer: port =>
-        for path <- Seq("/string", "/bytes", "/stream", "/raw"); chunked <- Seq(false, true) do
+        for path <- Seq("/string", "/bytes", "/stream"); chunked <- Seq(false, true) do
           val (status, _) = post(port, path, "x" * (limit + 1), chunked)
           assert(status == 413)
         val json = "\"" + "x" * limit + "\""

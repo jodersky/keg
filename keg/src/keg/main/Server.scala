@@ -41,6 +41,9 @@ def abort(code: Int, message: String = ""): Nothing =
   *   The maximum age of flash cookies in seconds.
   * @param csrfAllowedOrigins
   *   A set of allowed origins for CSRF protection.
+  * @param config
+  *   The settings of the HTTP server: limits (e.g. the default maximum size
+  *   of request bodies), timeouts, HTTP/2. See `keg.httpd.ServerConfig`.
   */
 case class Server(
     val endpoints: Seq[keg.model.Route],
@@ -52,7 +55,8 @@ case class Server(
       60, // flash cookies last for 1 minute, they're consumed on read anyway, so no need to last longer
     csrfAllowedOrigins: Set[String] = Set.empty,
     interceptors: Seq[Interceptor] = Seq.empty,
-    debugInterceptors: Seq[Interceptor] = Seq(Reloader)
+    debugInterceptors: Seq[Interceptor] = Seq(Reloader),
+    config: keg.httpd.ServerConfig = keg.httpd.ServerConfig()
 ):
   // scribe.info(s"Debug mode: $debugMode")
   // scribe.info(s"Initializing Keg Server with ${endpoints.size} endpoints")
@@ -195,13 +199,14 @@ case class Server(
             )
 
         simple.copy(cookies = simple.cookies ++ extraCookies)
-      case wsResponse: WsResponse =>
-        wsResponse
+      // the session and flash can't be set: they're cookies of a response
+      case other: (WsResponse | keg.model.HttpExchangeResponse) =>
+        other
 
     response
 
   // created on start: HTTPS listeners read their key files
-  private lazy val server = keg.httpd.HttpServer(Httpd.handler(handlerFunc), listeners.map(Httpd.listener))
+  private lazy val server = keg.httpd.HttpServer(Httpd.handler(handlerFunc), listeners.map(Httpd.listener), config)
 
   def start(): Unit =
     if activeInterceptors.nonEmpty then

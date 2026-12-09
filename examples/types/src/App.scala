@@ -12,6 +12,25 @@ $ curl "http://localhost:8080/req" -d "hello"
 Method: POST, Path: /req, Body: hello
 */
 
+// Reading the body like this is bounded by the server's limits (at most 100
+// KiB by default, see `config` of `keg.Server`). Pass `keg.BodyOptions` to
+// choose other limits for a request: a larger maximum size, a timeout, or a
+// minimum rate at which the client must send. The body need not be read, but
+// if you do open it you should also close it.
+//snippet:start
+@keg.post("/upload")
+def upload(req: keg.Request) =
+  val in = req.body(keg.BodyOptions(maxSize = 10 * 1024 * 1024))
+  try
+    val n = in.transferTo(java.io.OutputStream.nullOutputStream())
+    s"received $n bytes\n"
+  finally in.close()
+//snippet:end
+/* usage snippet
+$ curl "http://localhost:8080/upload" -d "hello"
+received 5 bytes
+*/
+
 // The `keg.Request` class gives you access to all parts of an HTTP request,
 // including headers, query parameters, etc. It's technically enough to
 // implement an endpoint, but it's usually more convenient to work with

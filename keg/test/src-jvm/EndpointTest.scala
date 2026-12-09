@@ -37,7 +37,7 @@ object EndpointTest extends TestSuite:
           "/echo", Seq("POST"),
           invoke = (req: keg.Request) =>
             keg.Response(
-              data = new String(req.body().readAllBytes(), "UTF-8"),
+              data = req.text(),
               headers = Seq(
                 "x-pong" -> req.headers.get("x-ping").getOrElse("no ping")
               ),

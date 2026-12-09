@@ -1,6 +1,8 @@
 package keg.model
 
 import keg.util.MultiDict
+import keg.httpd.DataRate
+import scala.concurrent.duration.Duration
 
 /** A HTTP request.
   * @param method
@@ -26,7 +28,19 @@ import keg.util.MultiDict
   *   request. It is typically used for one-time messages (e.g. success or error
   *   messages after a redirect)..
   * @param body
-  *   The request body as an InputStream.
+  *   Opens the request body as a stream, with the given limits (or the
+  *   server's, see [[BodyOptions]]). The body can be opened once: opening it
+  *   again throws an `IllegalStateException`. Reading more than the maximum
+  *   size throws a `keg.httpd.PayloadTooLargeException` (right away if the
+  *   request declares a larger content length), which keg answers with 413.
+  *
+  *   The body need not be read, but if you do open it you should also close
+  *   it (e.g. try-with-resource) as with any stream.
+  *
+  *   An interceptor can replace it, e.g. to decompress the body:
+  *   `request.copy(body = options => GZIPInputStream(request.body(options)))`.
+  *   It is then up to the replacement to apply the options to what it
+  *   produces: the server only limits what it reads from the client.
   */
 case class Request(
     // exchange: HttpServerExchange,
@@ -38,7 +52,7 @@ case class Request(
     cookies: Map[String, Cookie],
     session: Map[String, String],
     flash: Map[String, String],
-    getBody: () => java.io.InputStream,
+    body: BodyOptions => java.io.InputStream,
     remoteIp: java.net.InetAddress,
     clientCertificate: Option[ClientCertificate]
 ):
@@ -56,80 +70,31 @@ case class Request(
     if qi == -1 then MultiDict.empty
     else keg.util.Util.decodeQueryString(queryString)
 
-  /** Returns the request body as an InputStream, limited to the specified
-    * maximum size.
-    *
-    * @throws keg.main.AbortException with code 413 (Payload Too Large), right
-    *   away if the request declares a larger Content-Length, or else from the
-    *   stream, once it has read more than `maxSize` bytes.
+  /** Consumes the request body and returns it as a String, in the given
+    * charset. Opens the body, see `body`.
     */
-  def body(maxSize: Long = Request.DefaultMaxBodySize): java.io.InputStream =
-    headers.get("content-length").flatMap(_.trim.toLongOption) match
-      case Some(length) if length > maxSize => throw Request.tooLarge(maxSize)
-      case _ => new Request.LimitedInputStream(getBody(), maxSize)
+  def text(options: BodyOptions = BodyOptions(), charset: String = "UTF-8"): String =
+    new String(bytes(options), charset)
 
-  /** Consumes the request body and returns it as a String, limited to the
-    * specified maximum size and using the specified charset.
-    *
-    * @throws keg.main.AbortException (413) if the body is larger, see `body`
+  /** Consumes the request body and returns it as a byte array. Opens the
+    * body, see `body`.
     */
-  def text(maxSize: Long = Request.DefaultMaxBodySize, charset: String = "UTF-8"): String =
-    new String(body(maxSize).readAllBytes(), charset)
+  def bytes(options: BodyOptions = BodyOptions()): Array[Byte] =
+    val in = body(options)
+    try in.readAllBytes()
+    finally in.close()
 
-  /** Consumes the request body and returns it as a byte array, limited to the
-    * specified maximum size.
-    *
-    * @throws keg.main.AbortException (413) if the body is larger, see `body`
-    */
-  def bytes(maxSize: Long = Request.DefaultMaxBodySize): Array[Byte] =
-    body(maxSize).readAllBytes()
-
-object Request:
-  // 30 KB default max body size to prevent denial of service attacks. Note that
-  // this is mostly here for one-off endpoints. In a larger or more structured
-  // application, you'd typically either use a dedicated FromRequest with its
-  // own limit, or set the limit explicitly when calling
-  // `request.body(maxSize)`.
-  val DefaultMaxBodySize: Long = 30 * 1024
-
-  private[model] def tooLarge(maxSize: Long) =
-    keg.main.AbortException(413, s"Request body exceeds the maximum size of $maxSize bytes")
-
-  /** Reads at most `maxSize` bytes. If the underlying stream has more, it
-    * throws an AbortException (413) rather than ending early: a truncated body
-    * must never be mistaken for a complete one. */
-  private[model] class LimitedInputStream(underlying: java.io.InputStream, maxSize: Long)
-      extends java.io.InputStream:
-    private var bytesRead = 0L
-
-    // At the limit: fine if the body ends here, an error if there is more.
-    private def atLimit(): Int =
-      if underlying.read() != -1 then throw tooLarge(maxSize)
-      -1
-
-    override def read(): Int =
-      if bytesRead >= maxSize then return atLimit()
-      val b = underlying.read()
-      if b != -1 then bytesRead += 1
-      b
-
-    override def read(buf: Array[Byte], off: Int, len: Int): Int =
-      if len == 0 then return 0
-      if bytesRead >= maxSize then return atLimit()
-      val n = underlying.read(buf, off, math.min(len.toLong, maxSize - bytesRead).toInt)
-      if n > 0 then bytesRead += n
-      n
-
-    // `InputStream`'s version (behind `readAllBytes`) would read through a
-    // buffer of its own: the underlying stream may know better (httpd reads
-    // a small body straight into an array of its size)
-    override def readNBytes(len: Int): Array[Byte] =
-      if len < 0 then throw new IllegalArgumentException("len < 0")
-      val allowed = math.min(len.toLong, maxSize - bytesRead).toInt
-      val bytes = underlying.readNBytes(allowed)
-      bytesRead += bytes.length
-      // the limit cut the read short: fine if the body ends here
-      if bytes.length == allowed && allowed < len then atLimit()
-      bytes
-
-    override def close(): Unit = underlying.close()
+/** Limits on reading a request body. Each option falls back to the server's
+  * default if unset.
+  *
+  * @param maxSize the maximum size of the body, in bytes
+  * @param timeout the deadline for reading the whole body, counted from when it
+  *   is opened; `Duration.Inf` for none
+  * @param minRate the minimum rate at which the client must send the body;
+  *   `DataRate.Off` for none
+  */
+case class BodyOptions(
+    maxSize: Long | Null = null,
+    timeout: Duration | Null = null,
+    minRate: DataRate | Null = null
+)

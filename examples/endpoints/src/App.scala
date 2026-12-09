@@ -24,7 +24,7 @@ val routes = Seq(
     path = "/echo",
     methods = Seq("POST"),
     invoke = req =>
-      val body = new String(req.body().readAllBytes(), "UTF-8")
+      val body = req.text()
       keg.Response(s"Echo: $body", 200)
   ),
   keg.Endpoint(

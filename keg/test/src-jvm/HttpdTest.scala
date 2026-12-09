@@ -1,7 +1,7 @@
 package keg.main
 
 import utest.*
-import keg.model.{Cookie, Data, RawResponse, Request, Response, Ws, WsConnection, WsResponse}
+import keg.model.{BodyOptions, Cookie, Data, HttpExchangeResponse, RawResponse, Request, Response, Ws, WsConnection, WsResponse}
 import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse, WebSocket}
 import java.nio.ByteBuffer
@@ -73,8 +73,7 @@ object HttpdTest extends TestSuite:
       var body = ""
       withServer: req =>
         seen = req
-        // the body may be requested several times
-        body = new String(req.getBody().readAllBytes()) + new String(req.getBody().readAllBytes())
+        body = req.text()
         Response[Data]("ok")
       .apply: port =>
         send(port, "/a%20b?x=1", _.header("X-Custom", "v").header("Cookie", "a=1; b=2")
@@ -87,6 +86,37 @@ object HttpdTest extends TestSuite:
       assert(seen.remoteIp.isLoopbackAddress)
       assert(seen.clientCertificate.isEmpty)
       assert(body == "hello")
+
+    test("body options reach the server"):
+      withServer(req => Response[Data](req.text(BodyOptions(maxSize = 3)))): port =>
+        val res = send(port, "/", _.POST(HttpRequest.BodyPublishers.ofString("hello")))
+        assert(res.statusCode == 413)
+
+    test("the body can be opened once"):
+      var second: Any = null
+      withServer: req =>
+        req.text()
+        second = scala.util.Try(req.body(BodyOptions()))
+        Response[Data]("ok")
+      .apply: port =>
+        send(port, "/", _.POST(HttpRequest.BodyPublishers.ofString("hello")))
+      assert(second.asInstanceOf[scala.util.Try[?]].failed.get.isInstanceOf[IllegalStateException])
+
+    test("exchange response"):
+      withServer: req =>
+        HttpExchangeResponse: (raw, res) =>
+          val in = raw.body()
+          val text = try String(in.readAllBytes()) finally in.close()
+          res.status(202)
+          res.header("x-path", req.path) // keg's request is still at hand
+          val out = res.body()
+          out.write(text.toUpperCase.getBytes)
+          out.close()
+      .apply: port =>
+        val res = send(port, "/a%20b", _.POST(HttpRequest.BodyPublishers.ofString("hello")))
+        assert(res.statusCode == 202)
+        assert(res.body == "HELLO")
+        assert(res.headers.firstValue("x-path").get == "/a b")
 
     test("response"):
       withServer: _ =>

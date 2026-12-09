@@ -13,14 +13,13 @@ trait ExtraFroms extends StandardFroms:
         // Read the body before parsing, so that a body which is too large is
         // reported as such (413) rather than as a parse error: the parser
         // would wrap the exception thrown by the stream.
-        val json = ujson.read(req.bytes(limits.maxBodySize))
+        val json = ujson.read(req.bytes(keg.model.BodyOptions(maxSize = limits.maxBodySize)))
         Result.Continue(json)
       catch
-        case e: keg.main.AbortException => Result.Abort(e.code, e.message) // e.g. too large
         case e: ujson.ParseException =>
           Result.Abort(400, s"Invalid JSON: ${e.getMessage}")
         case e: Exception =>
-          Result.Abort(400, s"Error reading request body: ${e.getMessage}")
+          bodyFailure(e, s"Error reading request body: ${e.getMessage}")
 
   given jsonObjFromRequest: FromRequest[ujson.Obj] with
     def fromRequest(req: Request, ctx: Context): Result[ujson.Obj] =

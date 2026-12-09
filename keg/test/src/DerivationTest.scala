@@ -34,7 +34,7 @@ object DerivationTest extends TestSuite:
           cookies = Map(),
           session = Map(),
           flash = Map(),
-          getBody = () => java.io.ByteArrayInputStream(Array()),
+          body = _ => java.io.ByteArrayInputStream(Array()),
           remoteIp = java.net.InetAddress.getLoopbackAddress(),
           clientCertificate = None
         )

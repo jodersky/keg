@@ -15,10 +15,14 @@ object ClientErrorTest extends TestSuite:
       case keg.main.AbortException(code, _) => keg.Response(s"recovered $code", code)
       case _ => keg.Response("recovered 500", 500)
 
-  def withServer(invoke: keg.Request => keg.RawResponse)(f: Int => Unit): Unit =
+  def withServer(
+      invoke: keg.Request => keg.RawResponse,
+      config: keg.httpd.ServerConfig = keg.httpd.ServerConfig()
+  )(f: Int => Unit): Unit =
     val server = keg.Server(
       endpoints = Seq(keg.Endpoint("/", Seq("POST"), invoke = invoke), recovery),
-      listeners = Seq(keg.Listener.Http("::1", 0))
+      listeners = Seq(keg.Listener.Http("::1", 0)),
+      config = config
     )
     server.start()
     try f(server.serverPort())
@@ -45,15 +49,23 @@ object ClientErrorTest extends TestSuite:
     finally s.close()
 
   val readBody: keg.Request => keg.RawResponse = req =>
-    keg.Response(req.body(maxSize = 1L << 30).readAllBytes().length.toString)
+    keg.Response(req.body(keg.BodyOptions(maxSize = 10)).readAllBytes().length.toString)
 
   val tests = Tests:
-    test("body over the server's limit: 413"):
-      // httpd's default limit (10 MiB) is below this endpoint's
+    test("body over the limit: 413"):
       withServer(readBody): port =>
-        val (status, body) = exchange(port, "POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 20000000\r\n\r\n")
+        val (status, body) = exchange(port, "POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 20\r\n\r\n")
         assert(status == "HTTP/1.1 413 Content Too Large")
         assert(body == "recovered 413")
+
+    test("the server's default limit is configurable"):
+      withServer(req => keg.Response(req.text()), keg.httpd.ServerConfig(maxBodySize = 5)): port =>
+        val (status, body) = exchange(port, "POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 6\r\n\r\n")
+        assert(status == "HTTP/1.1 413 Content Too Large")
+        assert(body == "recovered 413")
+        val (ok, echoed) = exchange(port, "POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 5\r\n\r\nhello")
+        assert(ok == "HTTP/1.1 200 OK")
+        assert(echoed == "hello")
 
     test("malformed body: 400"):
       withServer(readBody): port =>

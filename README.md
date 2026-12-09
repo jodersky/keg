@@ -352,6 +352,27 @@ $ curl "http://localhost:8080/req" -d "hello"
 Method: POST, Path: /req, Body: hello
 ```
 
+Reading the body like this is bounded by the server's limits (at most 100
+KiB by default, see `config` of `keg.Server`). Pass `keg.BodyOptions` to
+choose other limits for a request: a larger maximum size, a timeout, or a
+minimum rate at which the client must send. The body need not be read, but
+if you do open it you should also close it.
+
+```scala
+@keg.post("/upload")
+def upload(req: keg.Request) =
+  val in = req.body(keg.BodyOptions(maxSize = 10 * 1024 * 1024))
+  try
+    val n = in.transferTo(java.io.OutputStream.nullOutputStream())
+    s"received $n bytes\n"
+  finally in.close()
+```
+
+```
+$ curl "http://localhost:8080/upload" -d "hello"
+received 5 bytes
+```
+
 The `keg.Request` class gives you access to all parts of an HTTP request,
 including headers, query parameters, etc. It's technically enough to
 implement an endpoint, but it's usually more convenient to work with
@@ -1445,7 +1466,7 @@ val routes = Seq(
     path = "/echo",
     methods = Seq("POST"),
     invoke = req =>
-      val body = new String(req.body().readAllBytes(), "UTF-8")
+      val body = req.text()
       keg.Response(s"Echo: $body", 200)
   ),
   keg.Endpoint(
@@ -1524,10 +1545,17 @@ object GzipInterceptor extends keg.Interceptor:
     endpoint: keg.Endpoint,
     next: keg.Request => keg.RawResponse
   ): keg.RawResponse =
-    // Decompress request body if Content-Encoding: gzip
+    // Decompress request body if Content-Encoding: gzip. The server limits
+    // what the client sends; the decompressed body must be limited here: a
+    // small body could expand without bound.
     val req =
       if request.headers.get("content-encoding").exists(_.equalsIgnoreCase("gzip")) then
-        request.copy(getBody = () => GZIPInputStream(request.getBody()))
+        request.copy(body = options =>
+          val in = GZIPInputStream(request.body(options))
+          options.maxSize match
+            case max: Long => Bounded(in, max)
+            case null => in
+        )
       else
         request
 
@@ -1556,7 +1584,21 @@ object GzipInterceptor extends keg.Interceptor:
             data = compressedData,
             headers = resp.headers :+ ("Content-Encoding" -> "gzip")
           )
-        case ws: keg.model.WsResponse => ws
+        case other => other // websockets, exchanges
+
+/** Fails, with 413, once more than `max` bytes have been read. */
+class Bounded(in: java.io.InputStream, max: Long) extends java.io.FilterInputStream(in):
+  private var count = 0L
+  private def counted(n: Int): Int =
+    if n > 0 then count += n
+    if count > max then throw keg.httpd.PayloadTooLargeException(max)
+    n
+  override def read(): Int =
+    val b = super.read()
+    counted(if b >= 0 then 1 else 0)
+    b
+  override def read(buf: Array[Byte], off: Int, len: Int): Int =
+    counted(super.read(buf, off, len))
 ```
 
 #### Short-circuiting

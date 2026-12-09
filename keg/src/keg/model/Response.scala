@@ -57,7 +57,7 @@ object Response:
   given [A](using c: Conversion[A, Data]): Conversion[Response[A], Response[Data]] =
     a => a.copy(data = c(a.data))
 
-type RawResponse = Response[Data] | WsResponse
+type RawResponse = Response[Data] | WsResponse | HttpExchangeResponse
 
 trait Data:
 

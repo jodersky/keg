@@ -1,6 +1,6 @@
 package keg.main
 
-import keg.model.{Cookie, Data, RawResponse, Request, Response, WsResponse}
+import keg.model.{Cookie, Data, HttpExchangeResponse, RawResponse, Request, Response, WsResponse}
 import keg.httpd as h
 import keg.httpd.websocket.WebSocket
 
@@ -17,10 +17,6 @@ private[keg] object Httpd:
     req.headers().foreach((name, value) => pairs += name -> value)
     val headers = keg.util.MultiDict.fromPairs(pairs.result())
 
-    // the framework may ask for the body several times, but it can only be
-    // opened once
-    lazy val body = req.body()
-
     // websockets over HTTP/2 are CONNECT requests (RFC 8441): keg routes them
     // as in HTTP/1.1
     val method =
@@ -35,7 +31,7 @@ private[keg] object Httpd:
       cookies = Cookie.fromHeaderValue(headers.getAll("cookie").toSeq).map(c => c.name -> c).toMap,
       session = Map.empty,
       flash = Map.empty,
-      getBody = () => body,
+      body = options => req.body(options.maxSize, options.timeout, options.minRate),
       remoteIp = req.remoteAddress() match
         case a: java.net.InetSocketAddress => a.getAddress
         case _ => java.net.InetAddress.getLoopbackAddress, // only TCP listeners for now
@@ -45,6 +41,7 @@ private[keg] object Httpd:
     kegHandler(request) match
       case response: Response[Data] @unchecked => send(response, res)
       case ws: WsResponse => HttpdWs.serve(req, res, ws)
+      case exchange: HttpExchangeResponse => exchange.exchange(req, res)
 
   private def send(response: Response[Data], res: h.Response): Unit =
     val data = response.data
