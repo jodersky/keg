@@ -5,8 +5,7 @@ object TlsTest extends TestSuite:
   def withServer(
     key: os.Path,
     cert: os.Path,
-    clientCa: Option[os.Path],
-    transport: keg.transport.Transport
+    clientCa: Option[os.Path]
   )(fn: String => Unit): Unit =
     val endpoints = Seq(
       keg.Endpoint(
@@ -27,8 +26,7 @@ object TlsTest extends TestSuite:
 
     val server = keg.Server(
       endpoints = endpoints,
-      listeners = Seq(keg.Listener.Https("::1", 0, key = key.toNIO, cert = cert.toNIO, clientCa = clientCa.map(_.toNIO))),
-      transport = transport
+      listeners = Seq(keg.Listener.Https("::1", 0, key = key.toNIO, cert = cert.toNIO, clientCa = clientCa.map(_.toNIO)))
     )
     server.start()
     try
@@ -86,47 +84,28 @@ object TlsTest extends TestSuite:
 
   val tests = Tests:
     test("server"):
-      test("undertow"):
-        withServer(serverKey, serverCert, None, keg.transport.UndertowTransport): url =>
-          val response = requests.get(s"$url/hello", sslContext = keg.transport.Platform.mkSslContext(serverKey.toNIO, serverCert.toNIO, Some(serverCaCert.toNIO)))
-          assert(response.statusCode == 200)
-          assert(response.text() == "Hello, world!")
-
-      test("httpd"):
-        withServer(serverKey, serverCert, None, keg.transport.httpd.HttpdTransport): url =>
-          val response = requests.get(s"$url/hello", sslContext = keg.transport.Platform.mkSslContext(serverKey.toNIO, serverCert.toNIO, Some(serverCaCert.toNIO)))
-          assert(response.statusCode == 200)
-          assert(response.text() == "Hello, world!")
+      withServer(serverKey, serverCert, None): url =>
+        val response = requests.get(s"$url/hello", sslContext = keg.transport.Platform.mkSslContext(serverKey.toNIO, serverCert.toNIO, Some(serverCaCert.toNIO)))
+        assert(response.statusCode == 200)
+        assert(response.text() == "Hello, world!")
 
     test("valid mtls"):
-      def testValid(transport: keg.transport.Transport) = withServer(serverKey, serverCert, Some(clientCaCert), transport = transport): url =>
-          val sslContext = keg.transport.Platform.mkSslContext(clientKey.toNIO, clientCert.toNIO, Some(serverCaCert.toNIO))
-          val response = requests.get(s"$url/hello", sslContext = sslContext)
-          assert(response.statusCode == 200)
-          assert(response.text() == "Hello, CN=Test Client!")
-
-      test("undertow"):
-        testValid(keg.transport.UndertowTransport)
-
-      test("httpd"):
-        testValid(keg.transport.httpd.HttpdTransport)
+      withServer(serverKey, serverCert, Some(clientCaCert)): url =>
+        val sslContext = keg.transport.Platform.mkSslContext(clientKey.toNIO, clientCert.toNIO, Some(serverCaCert.toNIO))
+        val response = requests.get(s"$url/hello", sslContext = sslContext)
+        assert(response.statusCode == 200)
+        assert(response.text() == "Hello, CN=Test Client!")
 
     test("client cert not configured"):
       // if client cert is not configured server side, it should be ignored
-      def testValid(transport: keg.transport.Transport) = withServer(serverKey, serverCert, None, transport = transport): url =>
-          val sslContext = keg.transport.Platform.mkSslContext(clientKey.toNIO, clientCert.toNIO, Some(serverCaCert.toNIO))
-          val response = requests.get(s"$url/hello", sslContext = sslContext)
-          assert(response.statusCode == 200)
-          assert(response.text() == "Hello, world!")
-
-      test("undertow"):
-        testValid(keg.transport.UndertowTransport)
-
-      test("httpd"):
-        testValid(keg.transport.httpd.HttpdTransport)
+      withServer(serverKey, serverCert, None): url =>
+        val sslContext = keg.transport.Platform.mkSslContext(clientKey.toNIO, clientCert.toNIO, Some(serverCaCert.toNIO))
+        val response = requests.get(s"$url/hello", sslContext = sslContext)
+        assert(response.statusCode == 200)
+        assert(response.text() == "Hello, world!")
 
     test("altnames"):
-      def testAltNames(transport: keg.transport.Transport) = withServer(serverKey, serverCert, Some(clientCaCert), transport = transport): url =>
+      withServer(serverKey, serverCert, Some(clientCaCert)): url =>
         val sslContext = keg.transport.Platform.mkSslContext(multiSanClientKey.toNIO, multiSanClientCert.toNIO, Some(serverCaCert.toNIO))
         val response = requests.get(s"$url/altnames", sslContext = sslContext)
         assert(response.statusCode == 200)
@@ -136,20 +115,8 @@ object TlsTest extends TestSuite:
         assert(altNames.contains("IP:127.0.0.1"))
         assert(altNames.contains("URI:https://example.com"))
 
-      test("undertow"):
-        testAltNames(keg.transport.UndertowTransport)
-
-      test("httpd"):
-        testAltNames(keg.transport.httpd.HttpdTransport)
-
     test("invalid mtls"):
-      def testInvalid(transport: keg.transport.Transport) = withServer(serverKey, serverCert, Some(clientCaCert), transport = transport): url =>
-          val sslContext = keg.transport.Platform.mkSslContext(clientKey.toNIO, clientCert.toNIO, None)
-          assertThrows[requests.InvalidCertException]:
-            requests.get(s"$url/hello", sslContext = sslContext)
-
-      test("undertow"):
-        testInvalid(keg.transport.UndertowTransport)
-
-      test("httpd"):
-        testInvalid(keg.transport.httpd.HttpdTransport)
+      withServer(serverKey, serverCert, Some(clientCaCert)): url =>
+        val sslContext = keg.transport.Platform.mkSslContext(clientKey.toNIO, clientCert.toNIO, None)
+        assertThrows[requests.InvalidCertException]:
+          requests.get(s"$url/hello", sslContext = sslContext)

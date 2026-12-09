@@ -79,9 +79,7 @@ object keg extends Module:
     def moduleDeps = Seq(keg.util.jvm, keg.forms.jvm, keg.httpd.jvm)
     def mvnDeps = commonDeps ++ Seq(
       // thirdparty.slf4jSimple,
-      thirdparty.scribeJpl, // httpd logs through System.Logger: to scribe
-      thirdparty.undertow,
-      thirdparty.jbossThreads
+      thirdparty.scribeJpl // httpd logs through System.Logger: to scribe
     )
     object test extends ScalaTests with KegTestModule:
       def mvnDeps = super.mvnDeps() ++ Seq(
@@ -368,7 +366,6 @@ def exampleProjects: Seq[DocumentedExample] = Seq(
   build.examples.wsprogress,
   build.examples.sessionflash.jvm,
   build.examples.interceptors.jvm,
-  build.examples.transports.jvm,
   build.examples.endpoints,
   build.examples.tls,
   build.examples.configtraits.jvm,

@@ -22,8 +22,6 @@ object `package` extends ScalaModule:
       .map(_.path)
       .filter: path =>
         os.exists(path)
-      .filter: path =>
-        !path.toString.contains("wildfly") // undertow causes native-image to fail, but we don't use it anyway
 
     os.proc(
       "native-image",

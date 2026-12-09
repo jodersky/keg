@@ -18,7 +18,7 @@ case class AbortException(val code: Int, val message: String) extends Exception(
 def abort(code: Int, message: String = ""): Nothing =
   throw new AbortException(code, message)
 
-/** A simple HTTP server using Undertow.
+/** A keg HTTP server, running on keg-httpd.
   *
   * @param endpoints
   *   The list of endpoints to serve.

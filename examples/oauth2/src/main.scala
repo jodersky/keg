@@ -330,6 +330,4 @@ def main(args: Array[String]): Unit =
   // keep the noise down from these libraries we don't control; most of
   // them output stuff to INFO which should probably be DEBUG
   scribe.Logger("com.zaxxer").withMinimumLevel(scribe.Level.Warn).replace()
-  scribe.Logger("io.undertow").withMinimumLevel(scribe.Level.Warn).replace()
-  scribe.Logger("org.xnio").withMinimumLevel(scribe.Level.Warn).replace()
   clip.main(this, args)

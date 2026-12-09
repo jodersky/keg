@@ -47,8 +47,8 @@ object TlsReloadTest extends TestSuite:
           Thread.sleep(intervalMs)
     throw lastError
 
-  def reload(name: String, transport: keg.transport.Transport): Unit =
-    val certDir = tmpDir / s"reload-test-$name"
+  def reload(): Unit =
+    val certDir = tmpDir / "reload-test"
     os.makeDir(certDir)
 
     // Generate two independent CA + server cert pairs
@@ -70,8 +70,7 @@ object TlsReloadTest extends TestSuite:
           invoke = _ => keg.Response("pong")
         )
       ),
-      listeners = Seq(keg.Listener.Https("::1", 0, key = liveKey.toNIO, cert = liveCert.toNIO, clientCa = None)),
-      transport = keg.transport.UndertowTransport
+      listeners = Seq(keg.Listener.Https("::1", 0, key = liveKey.toNIO, cert = liveCert.toNIO, clientCa = None))
     )
     server.start()
     val url = s"https://[::1]:${server.serverPort()}"
@@ -106,7 +105,4 @@ object TlsReloadTest extends TestSuite:
 
   val tests = Tests:
     test("server cert reload"):
-      test("undertow"):
-        reload("undertow", keg.transport.UndertowTransport)
-      test("httpd"):
-        reload("httpd", keg.transport.httpd.HttpdTransport)
+      reload()

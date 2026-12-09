@@ -12,7 +12,6 @@ object HttpdTransport extends Transport:
   def init(listeners: Seq[Listener], handler: Request => RawResponse): BackendServer =
     HttpdTransport(listeners, handler)
 
-  // TODO: copied from UndertowTransport, share it once both are settled
   private def compactIpv6(addr: java.net.Inet6Address): String =
     val bytes = addr.getAddress() // 16 bytes, big-endian
     val hextets = Array.tabulate(8)(i => ((bytes(2 * i) & 0xff) << 8) | (bytes(2 * i + 1) & 0xff))

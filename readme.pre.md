@@ -49,7 +49,6 @@ mvn"io.crashbox::keg-contrib:0.3.0"
 - [TLS and mTLS](#tls-and-mtls)
 - [Raw endpoints](#raw-endpoints)
 - [Interceptors](#interceptors)
-- [Transports](#transports)
 - [Forms](#forms)
 - [JSON](#json)
 - [Static assets](#static-assets)
@@ -122,10 +121,6 @@ mvn"io.crashbox::keg-contrib:0.3.0"
 ### Interceptors
 
 [include:interceptors]
-
-### Transports
-
-[include:transports]
 
 ### Forms
 

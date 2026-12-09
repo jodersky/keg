@@ -15,10 +15,9 @@ import scala.util.control.NonFatal
   * httpd decodes frames, answers pings, pings silent peers and does the
   * closing handshake; its `send` writes synchronously. Keg's `send` queues
   * instead, and `close` sends its Close frame after the queued messages, so
-  * every connection has a writer thread that drains a send queue, as in
-  * [[keg.transport.UndertowWs]]. This also means that application threads
-  * never write to the socket themselves, so interrupting them can't break the
-  * connection.
+  * every connection has a writer thread that drains a send queue. This also
+  * means that application threads never write to the socket themselves, so
+  * interrupting them can't break the connection.
   *
   * Keg has no shutdown event: when the server stops, connections are closed
   * with 1001 (going away), after the queued messages.
