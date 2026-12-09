@@ -86,10 +86,21 @@ python3 run.py throughput --servers httpd --endpoints plaintext --connections 25
 | `--warmup`, `--settle`, `--duration` | 20, 5, 30 s | warmup per server and endpoint; a run before each measurement; the measurement |
 | `--reps` | 3 | repetitions; servers are started afresh and interleaved |
 | `--servers`, `--endpoints`, `--connections` | per suite | comma-separated |
+| `--points` | per suite | http2 suite: `protocol:connections:streams` points, comma-separated, e.g. `h2:1:100,h2:16:16` |
 | `--no-probe` | | skip the memory probe after each measurement |
 | `--server-cpus`, `--client-cpus` | `0-5,12-17`, `6-11,18-23` | taskset lists: one CCD of the Ryzen 5900X each |
 | `--java-opt` | NMT on | JVM options, repeatable; the heap is left to the JVM |
 | `--hot`, `--idle-interval` | 256, 10 s | connections suite: the hot load, and how often an idle connection sends a request |
+
+The comparison in the 0.4.0 release notes, plaintext only, about 55 minutes:
+
+```
+S=httpd,undertow,netty,helidon
+T="--warmup 15 --settle 0 --duration 45 --jar out.jar"
+python3 run.py throughput --servers $S --endpoints plaintext --connections 16,4096 $T --reps 3
+python3 run.py http2 --servers $S --endpoints plaintext --points h2:1:100,h2:16:16 --no-probe $T --reps 3
+python3 run.py connections --servers $S --connections 10000 $T --reps 1
+```
 
 A full `all` takes a few hours. `python3 run.py report <dir>` rewrites the
 summary of a results directory.

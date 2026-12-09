@@ -973,6 +973,8 @@ def main():
     p.add_argument("--servers", type=lambda s: s.split(","))
     p.add_argument("--endpoints", type=lambda s: s.split(","))
     p.add_argument("--connections", type=lambda s: [int(x) for x in s.split(",")])
+    p.add_argument("--points", type=lambda s: [(q, int(c), int(m)) for q, c, m in (x.split(":") for x in s.split(","))],
+                   help="http2: protocol:connections:streams points, e.g. h2:1:100,h2:16:16")
     p.add_argument("--warmup", type=int)
     p.add_argument("--settle", type=int)
     p.add_argument("--duration", type=int)
@@ -1005,7 +1007,7 @@ def main():
     out = Path(a.out) / f"{stamp}-{a.suite}{'-quick' if a.quick else ''}"
     out.mkdir(parents=True)
     raise_nofile()
-    explicit = {k: getattr(a, k) for k in ("servers", "endpoints", "connections")}
+    explicit = {k: getattr(a, k) for k in ("servers", "endpoints", "connections", "points")}
     probe = a.probe
     meta = metadata(a, timing)
     (out / "meta.json").write_text(json.dumps(meta, indent=2))
@@ -1020,9 +1022,8 @@ def main():
             for suite in suites:
                 # each suite has its own defaults, unless given
                 d = dict(DEFAULTS[suite], **(QUICK[suite] if a.quick else {}))
-                for k in ("servers", "endpoints", "connections"):
+                for k in ("servers", "endpoints", "connections", "points"):
                     setattr(a, k, explicit[k] or d.get(k))
-                a.points = d.get("points")
                 a.probe = probe and d.get("probe", True)
                 if a.servers:
                     a.servers = list(a.servers)
