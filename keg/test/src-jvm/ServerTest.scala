@@ -17,7 +17,7 @@ object ServerTest extends TestSuite:
 
       val server = keg.Server(
         endpoints = endpoints,
-        listeners = Seq(keg.transport.Listener.Http("::1", 8081)),
+        listeners = Seq(keg.Listener.Http("::1", 8081)),
       )
       server.start()
       try
@@ -30,7 +30,7 @@ object ServerTest extends TestSuite:
     test("not found"):
       val server = keg.Server(
         endpoints = Seq(),
-        listeners = Seq(keg.transport.Listener.Http("::1", 8081)),
+        listeners = Seq(keg.Listener.Http("::1", 8081)),
       )
       server.start()
       try
@@ -52,7 +52,7 @@ object ServerTest extends TestSuite:
       )
       val server = keg.Server(
         endpoints = endpoints,
-        listeners = Seq(keg.transport.Listener.Http("::1", 8081)),
+        listeners = Seq(keg.Listener.Http("::1", 8081)),
       )
       server.start()
       try
@@ -85,7 +85,7 @@ object ServerTest extends TestSuite:
 
       val server = keg.Server(
         endpoints = endpoints,
-        listeners = Seq(keg.transport.Listener.Http("::1", 8081)),
+        listeners = Seq(keg.Listener.Http("::1", 8081)),
       )
       server.start()
       try

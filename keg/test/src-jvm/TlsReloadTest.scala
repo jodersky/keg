@@ -77,7 +77,7 @@ object TlsReloadTest extends TestSuite:
 
     try
       // Request with CA1 should succeed immediately
-      val sslCtx1 = keg.transport.Platform.mkSslContext(srv1Key.toNIO, srv1Cert.toNIO, Some(ca1Cert.toNIO))
+      val sslCtx1 = keg.main.Platform.mkSslContext(srv1Key.toNIO, srv1Cert.toNIO, Some(ca1Cert.toNIO))
       val r1 = requests.get(s"$url/ping", sslContext = sslCtx1)
       assert(r1.statusCode == 200)
 
@@ -85,7 +85,7 @@ object TlsReloadTest extends TestSuite:
       os.write.over(liveKey, os.read(srv2Key))
       os.write.over(liveCert, os.read(srv2Cert))
 
-      val sslCtx2 = keg.transport.Platform.mkSslContext(srv2Key.toNIO, srv2Cert.toNIO, Some(ca2Cert.toNIO))
+      val sslCtx2 = keg.main.Platform.mkSslContext(srv2Key.toNIO, srv2Cert.toNIO, Some(ca2Cert.toNIO))
 
       // After reload the server should serve cert 2, accepted by CA2
       eventually():
@@ -96,7 +96,7 @@ object TlsReloadTest extends TestSuite:
       // force a full handshake — sslCtx1 has a cached session from the first
       // request and would skip cert verification via session resumption.
       assertThrows[Exception]:
-        val freshCtx = keg.transport.Platform.mkSslContext(srv1Key.toNIO, srv1Cert.toNIO, Some(ca1Cert.toNIO))
+        val freshCtx = keg.main.Platform.mkSslContext(srv1Key.toNIO, srv1Cert.toNIO, Some(ca1Cert.toNIO))
         requests.get(s"$url/ping", sslContext = freshCtx)
 
     finally

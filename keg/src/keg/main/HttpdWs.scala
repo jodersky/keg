@@ -1,9 +1,8 @@
-package keg.transport.httpd
+package keg.main
 
 import keg.httpd as h
 import keg.httpd.websocket.{WebSocket, WsMessage, WsOptions, WsSession}
 import keg.model.{Ws, WsConnection, WsResponse}
-import keg.transport.Platform
 
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.locks.ReentrantLock
@@ -22,7 +21,7 @@ import scala.util.control.NonFatal
   * Keg has no shutdown event: when the server stops, connections are closed
   * with 1001 (going away), after the queued messages.
   */
-private[httpd] object HttpdWs:
+private[main] object HttpdWs:
 
   val SendQueueSize = 16
 

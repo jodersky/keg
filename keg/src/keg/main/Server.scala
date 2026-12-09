@@ -44,7 +44,7 @@ def abort(code: Int, message: String = ""): Nothing =
   */
 case class Server(
     val endpoints: Seq[keg.model.Route],
-    listeners: Seq[keg.transport.Listener] = Seq(keg.transport.Listener.Http("::", 8080)),
+    listeners: Seq[Listener] = Seq(Listener.Http("::", 8080)),
     debugMode: Boolean = Server.debugFromEnv,
     secrets: Seq[String] = Seq.empty,
     sessionMaxAgeSeconds: Int = 3600,
@@ -52,8 +52,7 @@ case class Server(
       60, // flash cookies last for 1 minute, they're consumed on read anyway, so no need to last longer
     csrfAllowedOrigins: Set[String] = Set.empty,
     interceptors: Seq[Interceptor] = Seq.empty,
-    debugInterceptors: Seq[Interceptor] = Seq(Reloader),
-    transport: keg.transport.Transport = keg.transport.Platform.defaultTransport
+    debugInterceptors: Seq[Interceptor] = Seq(Reloader)
 ):
   // scribe.info(s"Debug mode: $debugMode")
   // scribe.info(s"Initializing Keg Server with ${endpoints.size} endpoints")
@@ -191,7 +190,8 @@ case class Server(
 
     response
 
-  private val backend = transport.init(listeners, handlerFunc)
+  // created on start: HTTPS listeners read their key files
+  private lazy val server = keg.httpd.HttpServer(Httpd.handler(handlerFunc), listeners.map(Httpd.listener))
 
   def start(): Unit =
     if activeInterceptors.nonEmpty then
@@ -204,29 +204,32 @@ case class Server(
       }))
 
     scribe.debug(s"Starting Keg server")
-    backend.start()
+    server.start()
 
-    val listenerInfo = backend.getListeners.map(_.asUrl).mkString(", ")
+    val listenerInfo = boundListeners.map(_.asUrl).mkString(", ")
     if debugMode then
       scribe.warn(s"Keg server in DEBUG mode listening on $listenerInfo")
     else
       scribe.info(s"Keg server listening on $listenerInfo")
 
-  def serverPort() = backend.getListeners.headOption match
-    case Some(keg.transport.Listener.Http(_, port)) => port
-    case Some(keg.transport.Listener.Https(_, port, _, _, _)) => port
+  /** The listeners as bound: the actual addresses and ports (e.g. for port 0). */
+  private def boundListeners: Seq[Listener] = Httpd.bound(server, listeners)
+
+  def serverPort() = boundListeners.headOption match
+    case Some(Listener.Http(_, port)) => port
+    case Some(Listener.Https(_, port, _, _, _)) => port
     case None => throw new Exception("Server is not listening on any ports")
 
   def awaitTermination(): Unit =
-    backend.awaitTermination()
+    server.awaitTermination()
 
   def stop(): Unit =
     scribe.info("stopping keg server")
-    backend.stop()
+    server.stop()
 
   def kill(): Unit =
     scribe.info("killing keg server")
-    backend.kill()
+    server.kill()
 
 object Server:
 

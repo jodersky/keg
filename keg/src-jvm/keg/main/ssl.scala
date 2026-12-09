@@ -1,4 +1,4 @@
-package keg.transport
+package keg.main
 
 import scala.jdk.CollectionConverters.*
 import java.net.Socket

@@ -10,6 +10,5 @@ object KegServer:
       listeners = Seq(keg.Listener.Http("::", config.port)),
       debugMode = false,
       // fixed, avoids a warning at startup
-      secrets = Seq("bG9hZHRlc3QtbG9hZHRlc3QtbG9hZHRlc3QtbG9hZHRlc3Q="),
-      transport = keg.transport.httpd.HttpdTransport
+      secrets = Seq("bG9hZHRlc3QtbG9hZHRlc3QtbG9hZHRlc3QtbG9hZHRlc3Q=")
     ).start()

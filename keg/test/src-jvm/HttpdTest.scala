@@ -1,24 +1,29 @@
-package keg.transport.httpd
+package keg.main
 
 import utest.*
 import keg.model.{Cookie, Data, RawResponse, Request, Response, Ws, WsConnection, WsResponse}
-import keg.transport.Listener
-import keg.transport.httpd.HttpdTransport
 import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse, WebSocket}
 import java.nio.ByteBuffer
 import java.util.concurrent.{CompletionStage, LinkedBlockingQueue, TimeUnit}
 import scala.concurrent.duration.*
 
-object HttpdTransportTest extends TestSuite:
+/** keg's handlers on a bare httpd server: the conversions of `Httpd`. */
+object HttpdTest extends TestSuite:
 
-  def withTransport[A](handler: Request => RawResponse)(f: Int => A): A =
-    val t = HttpdTransport.init(Seq(Listener.Http("127.0.0.1", 0)), handler)
-    t.start()
-    try f(t.getListeners.head.asInstanceOf[Listener.Http].port)
+  def server(handler: Request => RawResponse) =
+    keg.httpd.HttpServer(Httpd.handler(handler), Seq(keg.httpd.Listener.Tcp("127.0.0.1", 0)))
+
+  def port(server: keg.httpd.HttpServer): Int =
+    server.boundAddresses.head.asInstanceOf[java.net.InetSocketAddress].getPort
+
+  def withServer[A](handler: Request => RawResponse)(f: Int => A): A =
+    val s = server(handler)
+    s.start()
+    try f(port(s))
     finally
-      t.kill()
-      t.awaitTermination()
+      s.kill()
+      s.awaitTermination()
 
   val client = HttpClient.newHttpClient()
 
@@ -66,7 +71,7 @@ object HttpdTransportTest extends TestSuite:
     test("request"):
       var seen: Request = null
       var body = ""
-      withTransport: req =>
+      withServer: req =>
         seen = req
         // the body may be requested several times
         body = new String(req.getBody().readAllBytes()) + new String(req.getBody().readAllBytes())
@@ -84,7 +89,7 @@ object HttpdTransportTest extends TestSuite:
       assert(body == "hello")
 
     test("response"):
-      withTransport: _ =>
+      withServer: _ =>
         Response[Data](
           "hello",
           status = 201,
@@ -104,11 +109,11 @@ object HttpdTransportTest extends TestSuite:
 
     test("large response"):
       val big = "x" * 100_000
-      withTransport(_ => Response[Data](big)): port =>
+      withServer(_ => Response[Data](big)): port =>
         assert(send(port, "/").body == big)
 
     test("handler exception"):
-      withTransport(_ => throw RuntimeException("boom")): port =>
+      withServer(_ => throw RuntimeException("boom")): port =>
         assert(send(port, "/").statusCode == 500)
 
     test("cookie format"):
@@ -124,7 +129,7 @@ object HttpdTransportTest extends TestSuite:
               case m: Ws.Data => conn.send(m)
               case Ws.Closed(s) => status = s
           status
-        withTransport(e.handler): port =>
+        withServer(e.handler): port =>
           val (ws, l) = wsConnect(port)
           ws.sendText("hello", true).get()
           assert(l.next() == "hello")
@@ -140,7 +145,7 @@ object HttpdTransportTest extends TestSuite:
           conn.close(4000, "done")
           assertThrows[Ws.ConnectionClosedException](conn.send(Ws.Text("late")))
           conn.awaitClose()
-        withTransport(e.handler): port =>
+        withServer(e.handler): port =>
           val (ws, l) = wsConnect(port)
           for i <- 1 to 50 do assert(l.next() == s"m$i")
           assert(l.next() == (4000, "done"))
@@ -148,11 +153,11 @@ object HttpdTransportTest extends TestSuite:
           assert(e.result() == Ws.CloseStatus(4000, ""))
 
       test("handler returns or throws"):
-        withTransport(WsEndpoint(conn => conn.send(Ws.Text("hi"))).handler): port =>
+        withServer(WsEndpoint(conn => conn.send(Ws.Text("hi"))).handler): port =>
           val (_, l) = wsConnect(port)
           assert(l.next() == "hi")
           assert(l.next() == (1000, ""))
-        withTransport(WsEndpoint(_ => throw RuntimeException("boom")).handler): port =>
+        withServer(WsEndpoint(_ => throw RuntimeException("boom")).handler): port =>
           val (_, l) = wsConnect(port)
           assert(l.next() == (1011, ""))
 
@@ -161,24 +166,23 @@ object HttpdTransportTest extends TestSuite:
           assert(conn.awaitClose(50.millis).isEmpty)
           conn.abort()
           (conn.receive(), conn.awaitClose())
-        withTransport(e.handler): port =>
+        withServer(e.handler): port =>
           wsConnect(port)
           val r = e.result().asInstanceOf[(Ws.Event, Ws.CloseStatus)]
           assert(r._1 == Ws.Closed(Ws.CloseStatus(1006, ""))) // keg reports no reason for 1006
           assert(r._2.code == 1006)
 
       test("not a websocket request"):
-        withTransport(WsEndpoint(_ => ()).handler): port =>
+        withServer(WsEndpoint(_ => ()).handler): port =>
           assert(send(port, "/").statusCode == 400)
 
       test("server stop closes with going away"):
         val e = WsEndpoint: conn =>
           conn.send(Ws.Text("ready"))
           conn.receive()
-        val t = HttpdTransport.init(Seq(Listener.Http("127.0.0.1", 0)), e.handler)
+        val t = server(e.handler)
         t.start()
-        val port = t.getListeners.head.asInstanceOf[Listener.Http].port
-        val (_, l) = wsConnect(port)
+        val (_, l) = wsConnect(port(t))
         assert(l.next() == "ready")
         t.stop()
         assert(l.next() == (1001, ""))

@@ -19,7 +19,7 @@ export keg.model.WsConnection
 export keg.main.Server
 export keg.main.Secret
 export keg.main.Interceptor
-export keg.transport.Listener
+export keg.main.Listener
 
 object default extends keg.derivation.Api
 export default.request

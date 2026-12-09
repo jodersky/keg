@@ -1,4 +1,4 @@
-package keg.transport
+package keg.main
 
 import java.nio.file.Path
 
@@ -10,8 +10,6 @@ object Platform:
     clientCa: Option[Path] = None
   ): javax.net.ssl.SSLContext =
     Ssl.mkSslContext(key, cert, clientCa)
-
-  def defaultTransport: Transport = httpd.HttpdTransport
 
   /** Start a thread for the httpd transport: virtual on the JVM. */
   def startThread(name: String)(body: => Unit): Thread =

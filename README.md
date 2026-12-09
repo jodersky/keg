@@ -1851,8 +1851,8 @@ In debug mode, keg changes the following behaviour:
 Keg is built as a layered framework:
 
 - the high-level annotation-based code is in package `derivation`
-- the routing logic and HTTP request/response modeling are in `main` and `model`
-- low-level backend servers in `transport`
+- the routing logic and HTTP request/response modeling are in `main` and `model`;
+  `main` runs them on keg's HTTP server, keg-httpd
 
 Commonly used definitions are exported as top level definitions in the `keg.*`
 package, this way a user can write `keg.Request` instead of `keg.model.Request`.
@@ -1864,17 +1864,14 @@ graph LR
   derivation
   model
   main
-  transport
   util
 
   derivation --> model
   main --> model
-  main --> transport
-  transport --> model
 ```
 
 Derivation and model layers are to be considered as library layers, no logging
-or side-effecting is allowed; those are reserved for main and transport.
+or side-effecting is allowed; those are reserved for main.
 
 ### Response types
 

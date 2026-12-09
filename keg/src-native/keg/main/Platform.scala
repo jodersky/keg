@@ -1,10 +1,8 @@
-package keg.transport
+package keg.main
 
 import java.nio.file.Path
 
 object Platform:
-
-  def defaultTransport: Transport = httpd.HttpdTransport
 
   /** Start a thread for the httpd transport. A platform thread: on Scala
     * Native, a virtual thread blocked in a system call (e.g. a socket write)

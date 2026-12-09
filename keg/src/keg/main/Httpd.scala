@@ -1,49 +1,18 @@
-package keg.transport.httpd
+package keg.main
 
 import keg.model.{Cookie, Data, RawResponse, Request, Response, WsResponse}
-import keg.transport.{BackendServer, Listener, Platform, Transport}
 import keg.httpd as h
 import keg.httpd.websocket.WebSocket
 
-/** A transport based on keg's own HTTP/1.1 server, keg.httpd. HTTPS
-  * listeners are supported on the JVM only.
+/** Conversions between keg and keg-httpd: requests, responses and listeners.
+  * HTTPS listeners are supported on the JVM only.
   */
-object HttpdTransport extends Transport:
-  def init(listeners: Seq[Listener], handler: Request => RawResponse): BackendServer =
-    HttpdTransport(listeners, handler)
+private[keg] object Httpd:
 
-  private def compactIpv6(addr: java.net.Inet6Address): String =
-    val bytes = addr.getAddress() // 16 bytes, big-endian
-    val hextets = Array.tabulate(8)(i => ((bytes(2 * i) & 0xff) << 8) | (bytes(2 * i + 1) & 0xff))
-
-    // Find the longest run of consecutive zero hextets, leftmost on tie
-    var bestStart = -1
-    var bestLen = 0
-    var i = 0
-    while i < 8 do
-      if hextets(i) == 0 then
-        var j = i
-        while j < 8 && hextets(j) == 0 do j += 1
-        val len = j - i
-        if len > bestLen then
-          bestLen = len
-          bestStart = i
-        i = j
-      else
-        i += 1
-
-    if bestLen == 0 then
-      hextets.map(_.toHexString).mkString(":")
-    else
-      val before = hextets.slice(0, bestStart).map(_.toHexString).mkString(":")
-      val after  = hextets.slice(bestStart + bestLen, 8).map(_.toHexString).mkString(":")
-      s"$before::$after"
-
-class HttpdTransport(
-  listeners: Seq[Listener],
-  handler: Request => RawResponse
-) extends BackendServer:
-  private val fn: (h.Request, h.Response) => Unit = (req, res) =>
+  /** keg's handler as an httpd handler: converts the request and the
+    * response.
+    */
+  def handler(kegHandler: Request => RawResponse): (h.Request, h.Response) => Unit = (req, res) =>
     val pairs = Seq.newBuilder[(String, String)]
     req.headers().foreach((name, value) => pairs += name -> value)
     val headers = keg.util.MultiDict.fromPairs(pairs.result())
@@ -73,7 +42,7 @@ class HttpdTransport(
       clientCertificate = Platform.httpdClientCertificate(req)
     )
 
-    handler(request) match
+    kegHandler(request) match
       case response: Response[Data] @unchecked => send(response, res)
       case ws: WsResponse => HttpdWs.serve(req, res, ws)
 
@@ -107,29 +76,50 @@ class HttpdTransport(
       case "transfer-encoding" => // chosen by the server
       case _ => res.header(name, value)
 
-  // created on start: HTTPS listeners read their key files
-  private lazy val server = h.HttpServer(
-    fn,
-    listeners.map:
-      case Listener.Http(host, port) => h.Listener.Tcp(host, port)
-      case Listener.Https(host, port, key, cert, clientCa) =>
-        h.Listener.Tcp(host, port, tls = Some(Platform.httpdTls(key, cert, clientCa)))
-  )
+  /** An httpd listener for a keg listener. Reads the key files of HTTPS
+    * listeners.
+    */
+  def listener(listener: Listener): h.Listener = listener match
+    case Listener.Http(host, port) => h.Listener.Tcp(host, port)
+    case Listener.Https(host, port, key, cert, clientCa) =>
+      h.Listener.Tcp(host, port, tls = Some(Platform.httpdTls(key, cert, clientCa)))
 
-  def start(): Unit = server.start()
-
-  def getListeners: Seq[Listener] =
+  /** The listeners as bound by the server: the actual addresses and ports
+    * (e.g. for port 0).
+    */
+  def bound(server: h.HttpServer, listeners: Seq[Listener]): Seq[Listener] =
     server.boundAddresses.zip(listeners).collect:
       case (address: java.net.InetSocketAddress, listener) =>
         val host = address.getAddress match
-          case ipv6: java.net.Inet6Address => HttpdTransport.compactIpv6(ipv6)
+          case ipv6: java.net.Inet6Address => compactIpv6(ipv6)
           case other => other.getHostAddress
         listener match
           case https: Listener.Https => https.copy(host = host, port = address.getPort)
           case _ => Listener.Http(host, address.getPort)
 
-  def stop(): Unit = server.stop()
+  private def compactIpv6(addr: java.net.Inet6Address): String =
+    val bytes = addr.getAddress() // 16 bytes, big-endian
+    val hextets = Array.tabulate(8)(i => ((bytes(2 * i) & 0xff) << 8) | (bytes(2 * i + 1) & 0xff))
 
-  def kill(): Unit = server.kill()
+    // Find the longest run of consecutive zero hextets, leftmost on tie
+    var bestStart = -1
+    var bestLen = 0
+    var i = 0
+    while i < 8 do
+      if hextets(i) == 0 then
+        var j = i
+        while j < 8 && hextets(j) == 0 do j += 1
+        val len = j - i
+        if len > bestLen then
+          bestLen = len
+          bestStart = i
+        i = j
+      else
+        i += 1
 
-  def awaitTermination(): Unit = server.awaitTermination()
+    if bestLen == 0 then
+      hextets.map(_.toHexString).mkString(":")
+    else
+      val before = hextets.slice(0, bestStart).map(_.toHexString).mkString(":")
+      val after  = hextets.slice(bestStart + bestLen, 8).map(_.toHexString).mkString(":")
+      s"$before::$after"
