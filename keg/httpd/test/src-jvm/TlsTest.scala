@@ -164,7 +164,7 @@ object TlsTest extends TestSuite:
   val tests = Tests:
 
     test("http client"):
-      withTlsServer(describe): port =>
+      withTlsServer(describe, config = ServerConfig(maxBodySize = 10L * 1024 * 1024)): port =>
         // HTTP/2 has tests of its own, see Http2Test
         val client = HttpClient.newBuilder().sslContext(clientContext())
           .version(HttpClient.Version.HTTP_1_1).build()
@@ -204,7 +204,7 @@ object TlsTest extends TestSuite:
         assert(c.closed)
 
     test("large bodies"):
-      withTlsServer(): port =>
+      withTlsServer(config = ServerConfig(maxBodySize = 10L * 1024 * 1024)): port =>
         val big = Array.tabulate[Byte](3_000_000)(i => (i * 31).toByte)
         val c = TlsClient(port)
         c.send(s"POST / HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-length: ${big.length}\r\n\r\n")

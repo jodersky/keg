@@ -112,7 +112,7 @@ case class ServerConfig(
   maxHeaderCount: Int = 100,
   headerTimeout: FiniteDuration = 30.seconds,
   idleTimeout: FiniteDuration = 60.seconds,
-  maxBodySize: Long = 10L * 1024 * 1024,
+  maxBodySize: Long = 100 * 1024,
   bodyTimeout: Duration = 60.seconds,
   writeTimeout: Duration = 60.seconds,
   minBodyRate: DataRate = DataRate(240, 5.seconds),

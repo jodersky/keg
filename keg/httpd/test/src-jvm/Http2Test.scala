@@ -84,7 +84,7 @@ object Http2Test extends TestSuite:
     test("large bodies, both ways"):
       // more than the windows (64 KiB by default for the client, 256 KiB and
       // 1 MiB for the server)
-      withTlsServer(): port =>
+      withTlsServer(config = ServerConfig(maxBodySize = 10L * 1024 * 1024)): port =>
         val c = client()
         val body = Array.tabulate[Byte](3 * 1024 * 1024)(i => (i * 31).toByte)
         val r = post(c, https(port), body)
