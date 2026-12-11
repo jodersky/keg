@@ -1,4 +1,4 @@
-# RFC 6 - Let config traits wrap their endpoints
+# RFC 6 - Typed replies and error handling in config traits
 
 status
 : proposed
@@ -11,7 +11,7 @@ parameters. A trait gets:
 
 - a `Reply` type: what its endpoints produce before it is rendered to a
   `RawResponse`, the response-side counterpart of `Context`;
-- `wrap(req, endpoint: Context => Reply): RawResponse`, which replaces
+- `wrap(req, next: Context => Reply): RawResponse`, which replaces
   `parseContext`: it builds the context, runs the endpoint and renders the
   reply.
 
@@ -22,6 +22,8 @@ instead of aborting to a global recovery.
 
 `Result`, `AbortException` and `@keg.error` are removed. Errors that occur
 outside of any endpoint are rendered by a `handleError` parameter of the server.
+Without recoveries, `Route` has a single subtype, and is replaced by
+`Endpoint`.
 
 Keg works out of the box, and lets users adopt its advanced features
 incrementally. This is one of its core tenets, and the proposal keeps it: the
@@ -98,8 +100,8 @@ trait BaseApi:
   /** What this trait's endpoints produce, before rendering. */
   type Reply
 
-  /** Run an endpoint: build its context, call it, render its reply. */
-  def wrap(req: Request, endpoint: Context => Reply): RawResponse
+  /** Run an endpoint: build its context, call `next`, render its reply. */
+  def wrap(req: Request, next: Context => Reply): RawResponse
 
   trait FromPath[+A]:
     def fromPath(path: String, ctx: Context): Either[Reply, A]
@@ -110,8 +112,12 @@ trait BaseApi:
     def toResponse(value: A, ctx: Context): Reply
 ```
 
+`wrap` builds a `Context` from the request and renders the endpoint's `Reply`
+into the response: they are what goes into an endpoint and what comes out of
+it.
+
 `wrap` is the only place a trait turns a `Reply` into a `RawResponse`. Since
-it receives the endpoint as a function, it can do anything around it:
+it receives the endpoint as a function, `next`, it can do anything around it:
 open a transaction, catch exceptions, add headers, measure time.
 
 An instance rejects a request by returning `Left(reply)`, with any reply, e.g.
@@ -159,7 +165,7 @@ echo input from the client, so a trait rendering it in HTML must escape it.
 ```scala
 trait Api extends StandardFroms with RawReplies with ExtraFroms:
   type Context = Unit
-  def wrap(req: Request, endpoint: Context => Reply) = endpoint(())
+  def wrap(req: Request, next: Context => Reply) = next(())
 ```
 
 ### Incremental use
@@ -195,8 +201,8 @@ and each further step adds only what it needs. The steps are:
    ```scala
    object app extends BaseApi with StandardFroms with RawReplies:
      type Context = Session
-     def wrap(req: Request, endpoint: Context => Reply) =
-       endpoint(Session.load(req))
+     def wrap(req: Request, next: Context => Reply) =
+       next(Session.load(req))
    ```
 
 5. **A custom reply.** A trait sets its `Reply`, leaves out `RawReplies`, and
@@ -245,9 +251,9 @@ object api extends keg.derivation.BaseApi with keg.derivation.StandardFroms:
   def fail(code: Int, message: String, tx: Context) =
     (code, ujson.Obj("error" -> message))
 
-  def wrap(req: keg.Request, endpoint: Context => Reply) =
+  def wrap(req: keg.Request, next: Context => Reply) =
     val (code, json) = db.transaction: tx =>
-      val reply = endpoint(tx)
+      val reply = next(tx)
       if reply._1 >= 400 then tx.rollback()
       reply
     keg.Response(json, code)
@@ -317,6 +323,13 @@ throws, and the server passes `ServerError` values to `handleError` directly.
 Code that wants to abort an endpoint by throwing can define its own exception
 type and catch it in `wrap`.
 
+### Routes
+
+`Route` is a sealed trait with two subtypes, `Endpoint` and `Recovery`, so that
+`routes()` can return a recovery among the endpoints. Without `Recovery`, it is
+removed: `routes()` returns a `Seq[Endpoint]`, the server takes a
+`Seq[Endpoint]`, and interceptors contribute endpoints only.
+
 ### Debug mode
 
 Error handling no longer depends on the server's debug mode: messages about the
@@ -341,7 +354,7 @@ a database cursor, must be released with `req.scope.defer` instead of in
 ### Migration
 
 - A trait with a `parseContext` mixes in `RawReplies`, and replaces
-  `parseContext` with `def wrap(req, endpoint) = endpoint(parseContext(req))`.
+  `parseContext` with `def wrap(req, next) = next(parseContext(req))`.
 - `Result.Continue(a)` becomes `Right(a)`.
 - `Result.Abort(code, message)` becomes `Left(fail(code, message, ctx))`.
 - `Result.Respond(response)` becomes `Left(response)` when `Reply` is
@@ -349,6 +362,7 @@ a database cursor, must be released with `req.scope.defer` instead of in
 - A `@keg.error` method becomes the server's `handleError`. Its handling of
   `AbortException` moves to `fail`, or to `wrap` for exceptions thrown by user
   code.
+- `Seq[keg.Route]` becomes `Seq[keg.Endpoint]`.
 
 Endpoints using `@keg.get` and the built-in instances are unaffected.
 
