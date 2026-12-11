@@ -35,6 +35,7 @@ export default.patch
 export default.error
 export default.FromPath
 export default.FromRequest
+export default.FromBody
 export default.ToResponse
 
 export keg.derivation.routes

@@ -4,6 +4,31 @@ import keg.util.MultiDict
 
 object DerivationTest extends TestSuite:
 
+  /** A POST request with `body`, which records when the body is opened. */
+  def postRequest(body: String, events: collection.mutable.ListBuffer[String]) =
+    keg.Request(
+      method = "POST",
+      target = "/",
+      headers = MultiDict.empty,
+      pathParams = Map(),
+      remainingPathSegments = IndexedSeq(),
+      cookies = Map(),
+      session = Map(),
+      flash = Map(),
+      body = _ =>
+        events += "body"
+        java.io.ByteArrayInputStream(body.getBytes("UTF-8"))
+      ,
+      remoteIp = java.net.InetAddress.getLoopbackAddress(),
+      clientCertificate = None,
+      scope = keg.Scope()
+    )
+
+  def text(response: keg.RawResponse): String =
+    val bytes = java.io.ByteArrayOutputStream()
+    response.asInstanceOf[keg.Response[keg.Data]].data.write(bytes)
+    new String(bytes.toByteArray, "UTF-8")
+
   val tests = Tests:
     test("empty routes"):
       object app:
@@ -57,6 +82,39 @@ object DerivationTest extends TestSuite:
       """)
       assert(err.msg.contains("No given instance of FromPath[app.Foo] found"))
 
+    test("FromBody"):
+      import BodyLastApp.events
+      val ep = BodyLastApp.routes.head.asInstanceOf[keg.Endpoint]
+
+      test("the body parameter is extracted last"):
+        events.clear()
+        val req = postRequest("hello", events)
+        val res = ep.invoke(req.copy(headers = MultiDict.fromPairs(Seq("x-ok" -> "1"))))
+        assert(text(res) == "got hello")
+        assert(events.toList == List("check", "body"))
+
+      test("the body is not read if an earlier parameter aborts"):
+        events.clear()
+        val err = assertThrows[keg.AbortException](ep.invoke(postRequest("hello", events)))
+        assert(err.code == 401)
+        assert(events.toList == List("check"))
+
+    test("only one parameter can read the body"):
+      val err = utest.assertCompileError("""
+        object app:
+          @keg.post("/")
+          def post(a: String, b: Array[Byte]) = "ok"
+
+          val routes = keg.routes()
+      """)
+      assert(err.msg.contains("Only one parameter can read the request body, but 'a' and 'b' do"))
+
+    test("a FromRequest wins over the generic JSON FromBody"):
+      val events = collection.mutable.ListBuffer.empty[String]
+      val res = SessionUserApp.routes.head.asInstanceOf[keg.Endpoint].invoke(postRequest("""{"name": "from body"}""", events))
+      assert(text(res) == "from session")
+      assert(events.isEmpty)
+
     test("FromRequest not found"):
       val err = utest.assertCompileError("""
         object app:
@@ -104,3 +162,33 @@ object DerivationTest extends TestSuite:
 
       assert(app.routes.length == 1)
       assert(app.routes.head.isInstanceOf[keg.Recovery])
+
+/** An endpoint whose body parameter comes first, before a check that may
+  * reject the request. */
+object BodyLastApp:
+  class Check
+  val events = collection.mutable.ListBuffer.empty[String]
+
+  given keg.FromRequest[Check] with
+    def fromRequest(req: keg.Request, ctx: Unit) =
+      events += "check"
+      req.headers.get("x-ok") match
+        case Some(_) => keg.Result.Continue(Check())
+        case None => keg.Result.Abort(401, "not ok")
+
+  @keg.post("/")
+  def post(body: String, check: Check) = s"got $body"
+
+  val routes = keg.routes()
+
+/** A type with a JSON Reader, and a FromRequest that doesn't read the body. */
+object SessionUserApp:
+  case class User(name: String) derives upickle.default.ReadWriter
+
+  given keg.FromRequest[User] with
+    def fromRequest(req: keg.Request, ctx: Unit) = keg.Result.Continue(User("from session"))
+
+  @keg.post("/")
+  def post(user: User) = user.name
+
+  val routes = keg.routes()

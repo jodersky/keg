@@ -17,7 +17,7 @@ trait LowPriorityFroms extends BaseApi:
   /** The maximum sizes of request bodies, see `StandardFroms.limits`. */
   def limits: BodyLimits
 
-  given jsonFromRequest[A](using upickle.default.Reader[A]): FromRequest[A] with
+  given jsonFromRequest[A](using upickle.default.Reader[A]): FromBody[A] with
     def fromRequest(req: Request, ctx: Context): Result[A] =
       try
         // read the body first, see jsonValueFromRequest

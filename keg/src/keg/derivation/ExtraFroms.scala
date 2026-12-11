@@ -7,7 +7,7 @@ import keg.model.Data
 
 trait ExtraFroms extends StandardFroms:
 
-  given jsonValueFromRequest: FromRequest[ujson.Value] with
+  given jsonValueFromRequest: FromBody[ujson.Value] with
     def fromRequest(req: Request, ctx: Context): Result[ujson.Value] =
       try
         // Read the body before parsing, so that a body which is too large is
@@ -21,14 +21,14 @@ trait ExtraFroms extends StandardFroms:
         case e: Exception =>
           bodyFailure(e, s"Error reading request body: ${e.getMessage}")
 
-  given jsonObjFromRequest: FromRequest[ujson.Obj] with
+  given jsonObjFromRequest: FromBody[ujson.Obj] with
     def fromRequest(req: Request, ctx: Context): Result[ujson.Obj] =
       jsonValueFromRequest.fromRequest(req, ctx).flatMap: value =>
         value match
           case obj: ujson.Obj => Result.Continue(obj)
           case _ => Result.Abort(400, "Expected JSON object")
 
-  given jsonArrFromRequest: FromRequest[ujson.Arr] with
+  given jsonArrFromRequest: FromBody[ujson.Arr] with
     def fromRequest(req: Request, ctx: Context): Result[ujson.Arr] =
       jsonValueFromRequest.fromRequest(req, ctx).flatMap: value =>
         value match

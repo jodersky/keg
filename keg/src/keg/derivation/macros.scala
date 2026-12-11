@@ -66,6 +66,9 @@ def routesImpl()(using q: Quotes) =
   *
   *   getUser(org, id, user)
   * ```
+  *
+  * A parameter extracted by a `FromBody` (a `FromRequest` that reads the
+  * body) is extracted last, whatever its position; at most one is allowed.
   */
 def endpointImpl(using qctx: Quotes)(
   method: qctx.reflect.Symbol,
@@ -148,7 +151,7 @@ def endpointImpl(using qctx: Quotes)(
                         throw keg.main.AbortException(code, "Parameter '" + ${Expr(param.name)} + "' is invalid: " + message)
                       case Result.Respond(response) =>
                         ${Return('{response}.asTerm, owner).asExpr}
-                  }.asTerm
+                  }.asTerm -> None
 
                 case failure: ImplicitSearchFailure =>
                   report.errorAndAbort(
@@ -161,8 +164,15 @@ def endpointImpl(using qctx: Quotes)(
                 "FromRequest"
               ).tpe.appliedTo(paramType)
 
+              // a FromBody is a FromRequest: recognized by the instance's type
+              val fromBodyType = TypeSelect(
+                prefix,
+                "FromBody"
+              ).tpe.appliedTo(paramType)
+
               Implicits.search(fromRequestType) match
                 case success: ImplicitSearchSuccess =>
+                  val readsBody = success.tree.tpe.widen <:< fromBodyType
                   '{
                     // val fr = ${success.tree.asExprOf[keg.derivation.BaseApi#FromRequest[t]]}
                     ${
@@ -181,7 +191,7 @@ def endpointImpl(using qctx: Quotes)(
                         throw keg.main.AbortException(code, "Parameter '" + ${Expr(param.name)} + "' is invalid: " + message)
                       case Result.Respond(response) =>
                         ${Return('{response}.asTerm, owner).asExpr}
-                  }.asTerm
+                  }.asTerm -> Option.when(readsBody)(param.name)
                 case failure: ImplicitSearchFailure =>
                   report.errorAndAbort(
                     s"No given instance of FromRequest[${paramType.show}] found for parameter '${param.name}'",
@@ -257,8 +267,21 @@ def endpointImpl(using qctx: Quotes)(
         //   )
         // }.asTerm
 
+        // Parameters are extracted in order, except the one reading the body
+        // (a FromBody): it comes last, so that the others can reject the
+        // request before the body is received.
+        val checks = paramChecks(sym, prefix, Ref(ctxSym), valSymss, req.asExprOf[keg.model.Request]).flatten
+        val bodyParams = checks.flatMap(_._2)
+        if bodyParams.length > 1 then
+          val names = bodyParams.map(n => s"'$n'")
+          report.errorAndAbort(
+            s"Only one parameter can read the request body, but ${names.init.mkString(", ")} and ${names.last} do",
+            method.pos.get
+          )
+        val ordered = checks.filter(_._2.isEmpty).map(_._1) ++ checks.filter(_._2.nonEmpty).map(_._1)
+
         val block = Block(
-          List(ctxDef) ++ valDefss.flatten ++ paramChecks(sym, prefix, Ref(ctxSym), valSymss, req.asExprOf[keg.model.Request]).flatten,
+          List(ctxDef) ++ valDefss.flatten ++ ordered,
           conversion.asExprOf[keg.model.RawResponse].asTerm
         )
         block

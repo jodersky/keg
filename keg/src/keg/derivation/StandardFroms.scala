@@ -86,7 +86,7 @@ trait StandardFroms extends LowPriorityFroms:
   given ContextFromRequest: FromRequest[Context] with
     def fromRequest(req: Request, ctx: Context): Result[Context] = Result.Continue(ctx)
 
-  given FormFromRequest: FromRequest[keg.forms.FormData] with
+  given FormFromRequest: FromBody[keg.forms.FormData] with
     def fromRequest(req: Request, ctx: Context): Result[keg.forms.FormData] =
       val visitor = new keg.forms.FormDataVisitor()
 
@@ -116,7 +116,7 @@ trait StandardFroms extends LowPriorityFroms:
   /** Directory for storing uploaded files. */
   def uploadDir: java.nio.file.Path = keg.model.UploadFormData.defaultDir
 
-  given UploadFormFromRequest: FromRequest[keg.model.UploadFormData] with
+  given UploadFormFromRequest: FromBody[keg.model.UploadFormData] with
     def fromRequest(req: Request, ctx: Context): Result[keg.model.UploadFormData] =
       val visitor = new keg.model.UploadFormData.Builder(uploadDir, req.scope)
       keg.forms.FormParser.tryParse(
@@ -133,23 +133,23 @@ trait StandardFroms extends LowPriorityFroms:
         case Right(data)    =>
           Result.Continue(data)
 
-  given StringFromRequest: FromRequest[String] with
+  given StringFromRequest: FromBody[String] with
     def fromRequest(req: Request, ctx: Context): Result[String] =
       try Result.Continue(req.text(BodyOptions(maxSize = limits.maxBodySize)))
       catch case e: Exception => bodyFailure(e, "Invalid request body")
 
-  given ByteArrayFromRequest: FromRequest[Array[Byte]] with
+  given ByteArrayFromRequest: FromBody[Array[Byte]] with
     def fromRequest(req: Request, ctx: Context): Result[Array[Byte]] =
       try Result.Continue(req.bytes(BodyOptions(maxSize = limits.maxBodySize)))
       catch case e: Exception => bodyFailure(e, "Invalid request body")
 
-  given ReadableFromRequest: FromRequest[geny.Readable] with
+  given ReadableFromRequest: FromBody[geny.Readable] with
     def fromRequest(req: Request, ctx: Context): Result[geny.Readable] =
       val readable = new geny.Readable:
         def readBytesThrough[T](f: InputStream => T): T = f(req.body(BodyOptions(maxSize = limits.maxBodySize)))
       Result.Continue(readable)
 
-  given InputStreamFromRequest: FromRequest[InputStream] with
+  given InputStreamFromRequest: FromBody[InputStream] with
     def fromRequest(req: Request, ctx: Context): Result[InputStream] =
       try Result.Continue(req.body(BodyOptions(maxSize = limits.maxBodySize)))
       catch case e: Exception => bodyFailure(e, "Invalid request body")

@@ -42,11 +42,9 @@ trait BaseApi:
     * share data between `FromRequest`s without needing to re-parse the same
     * data multiple times.
     *
-    * Note that a `FromRequest` can extract a value from the request's metadata
-    * (e.g., headers, query parameters, path, cookies, uri, etc.) or from the
-    * request's body. Since the body is a stream, it only makes sense to have
-    * one `FromRequest` which extracts data from the body, however there is
-    * currently no way to enforce this statically at compile time.
+    * A `FromRequest` extracts a value from the request's metadata (e.g.,
+    * headers, query parameters, path, cookies, uri, etc.). An instance that
+    * reads the request's body must be a [[FromBody]] instead.
     */
   trait FromRequest[+A]:
 
@@ -59,6 +57,20 @@ trait BaseApi:
       * code.
       */
     def fromRequest(req: Request, ctx: Context): Result[A]
+
+  /** A `FromRequest` that reads the request's body.
+    *
+    * Since the body is a stream that can be read only once, an endpoint has at
+    * most one parameter extracted by a `FromBody` (more are a compile error),
+    * and it is extracted after all other parameters, wherever it appears in
+    * the parameter list. Parameters that may reject the request, e.g. by
+    * checking that the client is logged in, are thus checked before the body
+    * is received.
+    *
+    * The `routes()` macro recognizes an instance by its declared type, so
+    * declare it as a `FromBody`: `given FromBody[A] with ...`.
+    */
+  trait FromBody[+A] extends FromRequest[A]
 
   /** Type class for converting values to a response. */
   trait ToResponse[-A]:
