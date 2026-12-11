@@ -31,6 +31,48 @@ sys.addShutdownHook:
   server.awaitTermination()
 ```
 
+## Performance
+
+A simple benchmark for a basic "GET" endpoint that returns a static string shows
+that keg-httpd is competitive with other web servers. Throughput in requests per
+second:
+
+| requests/s                            | keg-httpd | Undertow |  Netty | Helidon |
+|---------------------------------------|----------:|---------:|-------:|--------:|
+| HTTP/1.1, 16 connections              |      294k |     372k |   400k |    282k |
+| HTTP/1.1, 4096 connections            |      760k |     785k |   885k |    673k |
+| HTTP/2, 1 connection × 100 streams    |      350k |      97k |   210k |    150k |
+| HTTP/2, 16 connections × 16 streams   |    1,257k |     677k | 1,069k |    332k |
+| HTTP/2, 4096 connections × 16 streams |    1,036k |     785k | 1,081k |    926k |
+
+Memory, measured with 10,000 idle connections:
+
+|                                       | keg-httpd | Undertow |  Netty | Helidon |
+|---------------------------------------|----------:|---------:|-------:|--------:|
+| Heap per idle connection              |   11.3 kB |   2.0 kB | 2.1 kB | 20.0 kB |
+
+The p99 latency stands out in two places:
+
+- HTTP/1.1, 4096 connections: Netty reaches 594 ms.
+- HTTP/2, 4096 × 16: 221 ms for keg-httpd, 1,093 ms for Undertow, 112 ms for
+  Netty and 132 ms for Helidon.
+
+The HTTP/2 case with 4096 connections × 1 stream is left out because the load
+generator, not the servers, was the bottleneck.
+
+These numbers were obtained by running the benchmarks in
+[bench/loadtest/](../../bench/loadtest/) on a 2023 desktop computer, AMD Ryzen 9
+5900X (12 cores, 24 threads, two CCDs), 31 GiB RAM, running Debian 13, Linux
+6.12, JDK 25. The server and the load generator (wrk for HTTP/1.1, h2load for
+HTTP/2) ran on the same machine over loopback, each pinned to one CCD. Each
+throughput figure is from three 45 second runs, after a 15 second warmup.
+
+Note that keg-httpd and Helidon both offer an easy to use blocking API, running
+handlers on virtual threads. Netty and Undertow are designed around callbacks
+and were measured with handlers running directly on their I/O threads. Exposing
+a blocking API on top of them requires handing each request off to another
+thread, which these benchmarks don't measure.
+
 ## API
 
 All in `keg.httpd`:
