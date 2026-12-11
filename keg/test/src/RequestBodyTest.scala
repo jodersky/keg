@@ -18,7 +18,8 @@ object RequestBodyTest extends TestSuite:
       flash = Map.empty,
       body = body,
       remoteIp = java.net.InetAddress.getLoopbackAddress,
-      clientCertificate = None
+      clientCertificate = None,
+      scope = keg.Scope()
     )
 
   val tests = Tests:

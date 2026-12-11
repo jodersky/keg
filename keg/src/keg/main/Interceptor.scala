@@ -31,6 +31,11 @@ trait Interceptor:
     * - return a custom response without calling `next`
     * - call `next` and then modify the response before returning it
     * - perform side effects before or after calling `next`
+    *
+    * The response returned is only sent after the interceptor returns. To run
+    * something once it has been sent, e.g. to measure the whole request,
+    * register it on the request's scope: `request.scope.onClose(outcome =>
+    * ...)` (see `keg.Scope`).
     */
   def intercept(
     request: Request,

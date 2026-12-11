@@ -36,7 +36,8 @@ object DerivationTest extends TestSuite:
           flash = Map(),
           body = _ => java.io.ByteArrayInputStream(Array()),
           remoteIp = java.net.InetAddress.getLoopbackAddress(),
-          clientCertificate = None
+          clientCertificate = None,
+          scope = keg.Scope()
         )
       )
       val bytes = java.io.ByteArrayOutputStream()

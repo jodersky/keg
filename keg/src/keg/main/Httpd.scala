@@ -1,6 +1,6 @@
 package keg.main
 
-import keg.model.{Cookie, Data, HttpExchangeResponse, RawResponse, Request, Response, WsResponse}
+import keg.model.{Cookie, Data, HttpExchangeResponse, RawResponse, Request, Response, Scope, WsResponse}
 import keg.httpd as h
 import keg.httpd.websocket.WebSocket
 
@@ -10,7 +10,8 @@ import keg.httpd.websocket.WebSocket
 private[keg] object Httpd:
 
   /** keg's handler as an httpd handler: converts the request and the
-    * response.
+    * response. The request's scope is closed once the response has been sent,
+    * or handling it failed.
     */
   def handler(kegHandler: Request => RawResponse): (h.Request, h.Response) => Unit = (req, res) =>
     val pairs = Seq.newBuilder[(String, String)]
@@ -22,6 +23,7 @@ private[keg] object Httpd:
     val method =
       if req.method() == "CONNECT" && WebSocket.isRequest(req) then "GET" else req.method()
 
+    val scope = Scope()
     val request = Request(
       method = method,
       target = req.target(),
@@ -35,13 +37,23 @@ private[keg] object Httpd:
       remoteIp = req.remoteAddress() match
         case a: java.net.InetSocketAddress => a.getAddress
         case _ => java.net.InetAddress.getLoopbackAddress, // only TCP listeners for now
-      clientCertificate = Platform.httpdClientCertificate(req)
+      clientCertificate = Platform.httpdClientCertificate(req),
+      scope = scope
     )
 
-    kegHandler(request) match
-      case response: Response[Data] @unchecked => send(response, res)
-      case ws: WsResponse => HttpdWs.serve(req, res, ws)
-      case exchange: HttpExchangeResponse => exchange.exchange(req, res)
+    val sent =
+      try
+        val response = kegHandler(request)
+        response match
+          case response: Response[Data] @unchecked => send(response, res)
+          case ws: WsResponse => HttpdWs.serve(req, res, ws)
+          case exchange: HttpExchangeResponse => exchange.exchange(req, res)
+        response
+      catch
+        case e: Throwable =>
+          scope.close(Scope.Outcome.Failed(e))
+          throw e
+    scope.close(Scope.Outcome.Completed(sent))
 
   private def send(response: Response[Data], res: h.Response): Unit =
     val data = response.data

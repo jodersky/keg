@@ -118,7 +118,7 @@ trait StandardFroms extends LowPriorityFroms:
 
   given UploadFormFromRequest: FromRequest[keg.model.UploadFormData] with
     def fromRequest(req: Request, ctx: Context): Result[keg.model.UploadFormData] =
-      val visitor = new keg.model.UploadFormData.Builder(uploadDir)
+      val visitor = new keg.model.UploadFormData.Builder(uploadDir, req.scope)
       keg.forms.FormParser.tryParse(
         req.body(formBodyOptions),
         req.headers.get("content-type").getOrElse("application/x-www-form-urlencoded"),

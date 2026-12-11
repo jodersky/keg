@@ -3,7 +3,8 @@ package app
 // An *interceptor* is a component that sits between the server and your
 // endpoint handlers. It is called for every request that matches an endpoint,
 // and can:
-// - perform side effects before or after calling the handler (e.g. logging)
+// - perform side effects before or after calling the handler, or once the
+//   response has been sent (e.g. logging)
 // - modify the request before passing it to the handler
 // - modify the response before returning it to the client
 // - short-circuit the request and return a response directly (e.g. auth checks)
@@ -17,7 +18,14 @@ package app
 // #### Logging
 //
 // The simplest kind of interceptor just runs side effects around the handler.
-// Here we print a line before and after every request:
+// Here we print a line for every request, once it is done.
+//
+// The handler only *describes* the response: the server sends it after `next`
+// has returned. To see how a request really ended, and how long it took
+// including sending the response, register an action on the request's scope
+// with `onClose`. It runs once the response has been sent, or once handling the
+// request failed (e.g. the client went away), and is told which. (Use
+// `scope.defer` instead for cleanup that doesn't care how the request ended.)
 //snippet:start
 object LoggingInterceptor extends keg.Interceptor:
   def intercept(
@@ -25,13 +33,15 @@ object LoggingInterceptor extends keg.Interceptor:
     endpoint: keg.Endpoint,
     next: keg.Request => keg.RawResponse
   ): keg.RawResponse =
-    println(s"--> ${request.method} ${request.path}")
-    val response = next(request)
-    response match
-      case r: keg.Response[?] =>
-        println(s"<-- ${r.status}")
-      case _ =>
-    response
+    val start = System.nanoTime()
+    request.scope.onClose: outcome =>
+      val ms = (System.nanoTime() - start) / 1_000_000
+      val result = outcome match
+        case keg.Scope.Outcome.Completed(r: keg.Response[?]) => r.status.toString
+        case keg.Scope.Outcome.Completed(_) => "websocket or exchange"
+        case keg.Scope.Outcome.Failed(e) => s"failed: $e"
+      println(s"${request.method} ${request.path}: $result in $ms ms")
+    next(request)
 //snippet:end
 
 // #### Request/response modification

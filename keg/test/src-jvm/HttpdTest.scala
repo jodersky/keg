@@ -146,6 +146,46 @@ object HttpdTest extends TestSuite:
       withServer(_ => throw RuntimeException("boom")): port =>
         assert(send(port, "/").statusCode == 500)
 
+    test("scope"):
+      test("closed after the response was sent"):
+        val events = LinkedBlockingQueue[Any]()
+        withServer: req =>
+          req.scope.onClose(events.put)
+          Response[Data](new Data:
+            def headers = Seq.empty
+            def contentLength = None
+            def write(out: java.io.OutputStream) =
+              out.write("ok".getBytes)
+              events.put("written")
+          )
+        .apply: port =>
+          assert(send(port, "/").body == "ok")
+          assert(events.poll(10, TimeUnit.SECONDS) == "written")
+          val outcome = events.poll(10, TimeUnit.SECONDS)
+          assert(outcome.asInstanceOf[keg.Scope.Outcome.Completed].response.isInstanceOf[Response[?]])
+
+      test("closed when the handler fails"):
+        val events = LinkedBlockingQueue[Any]()
+        withServer: req =>
+          req.scope.onClose(events.put)
+          throw RuntimeException("boom")
+        .apply: port =>
+          assert(send(port, "/").statusCode == 500)
+          val outcome = events.poll(10, TimeUnit.SECONDS)
+          assert(outcome.asInstanceOf[keg.Scope.Outcome.Failed].error.getMessage == "boom")
+
+      test("closed after the websocket session"):
+        val events = LinkedBlockingQueue[Any]()
+        withServer: req =>
+          req.scope.defer { events.put("done") }
+          WsResponse: conn =>
+            events.put("session")
+        .apply: port =>
+          val (ws, l) = wsConnect(port)
+          assert(events.poll(10, TimeUnit.SECONDS) == "session")
+          assert(events.poll(10, TimeUnit.SECONDS) == "done")
+          ws.abort()
+
     test("cookie format"):
       val c = Cookie("a", "b", domain = "x.com", expires = java.time.Instant.ofEpochSecond(0), secure = true, sameSite = null)
       assert(Cookie.toHeaderValue(c) == "a=b; Domain=x.com; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure")

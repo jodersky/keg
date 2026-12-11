@@ -2,10 +2,10 @@ package keg.model
 
 /** Form data which supports file uploads.
   *
-  * Uploaded files are stored in temporary files. A temporary file is deleted
-  * once its `Path` object (`File.path`) is no longer referenced and has been
-  * garbage collected, and at the latest when the process exits. To keep an
-  * upload, move or copy the file while you still hold its `path`.
+  * Uploaded files are stored in temporary files, which are deleted once the
+  * request is done: after its response has been sent (see [[Scope]]), and at
+  * the latest when the process exits. To keep an upload, move or copy the file
+  * while handling the request.
   *
   * Several fields or files may have the same name, for example with
   * `<input type="file" multiple>`. `files(name)` and `files.get(name)` return
@@ -18,14 +18,6 @@ case class UploadFormData(
 )
 
 object UploadFormData:
-  private val cleaner = java.lang.ref.Cleaner.create()
-
-  // Defined here rather than in Builder, so that the action cannot capture the
-  // builder (and through it the Path): the Cleaner holds actions strongly, so
-  // that would keep the file forever.
-  private def deleteAction(path: String): Runnable =
-    () => java.nio.file.Files.deleteIfExists(java.nio.file.Paths.get(path))
-
   /** An uploaded file.
     *
     * @param filename the name of the file as sent by the client. It is
@@ -47,7 +39,8 @@ object UploadFormData:
     Runtime.getRuntime.addShutdownHook(Thread(cleanup))
     dir
 
-  class Builder(dir: java.nio.file.Path) extends keg.forms.FormVisitor[UploadFormData]:
+  /** Stores files in `dir`, and deletes them when `scope` ends. */
+  class Builder(dir: java.nio.file.Path, scope: Scope) extends keg.forms.FormVisitor[UploadFormData]:
     private val fields = scala.collection.mutable.ListBuffer.empty[(String, String)]
     private val files = scala.collection.mutable.ListBuffer.empty[(String, File)]
     private var stream: java.io.OutputStream = scala.compiletime.uninitialized
@@ -58,8 +51,7 @@ object UploadFormData:
     override def visitFileBegin(name: String, filename: String): java.io.OutputStream =
       val path = java.nio.file.Files.createTempFile(dir, "upload-", ".tmp")
       files += name -> File(filename, path)
-      // Tied to the Path object itself, which the result keeps referencing.
-      cleaner.register(path, deleteAction(path.toString))
+      scope.defer(java.nio.file.Files.deleteIfExists(path))
       stream = java.nio.file.Files.newOutputStream(path)
       stream
 

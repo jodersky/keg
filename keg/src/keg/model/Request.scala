@@ -41,6 +41,11 @@ import scala.concurrent.duration.Duration
   *   `request.copy(body = options => GZIPInputStream(request.body(options)))`.
   *   It is then up to the replacement to apply the options to what it
   *   produces: the server only limits what it reads from the client.
+  * @param scope
+  *   The lifetime of the request: actions registered with `scope.defer` or
+  *   `scope.onClose` run once the request is done, after its response has
+  *   been sent. See [[Scope]]. The server creates and closes it; whoever
+  *   builds a request by hand (e.g. in a test) must close it themselves.
   */
 case class Request(
     // exchange: HttpServerExchange,
@@ -54,7 +59,8 @@ case class Request(
     flash: Map[String, String],
     body: BodyOptions => java.io.InputStream,
     remoteIp: java.net.InetAddress,
-    clientCertificate: Option[ClientCertificate]
+    clientCertificate: Option[ClientCertificate],
+    scope: Scope
 ):
 
   private val qi = target.indexOf('?')

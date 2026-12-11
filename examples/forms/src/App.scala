@@ -28,8 +28,9 @@ Hello, Alice!
 // Use `keg.UploadFormData` to handle `multipart/form-data` requests. Plain
 // fields are in `form.fields`; uploaded files are in `form.files`. Each file
 // entry carries the original filename and a `java.nio.file.Path` pointing to a
-// temporary copy on disk — keg cleans it up automatically when the value is
-// garbage-collected.
+// temporary copy on disk — keg deletes it once the request is done, after the
+// response has been sent. To keep an upload, move it while handling the
+// request.
 //
 // The default limits are 30 KB for plain fields and 100 MB per uploaded file;
 // submissions that exceed these limits are rejected with `413 Content Too

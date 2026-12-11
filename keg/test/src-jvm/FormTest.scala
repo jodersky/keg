@@ -97,3 +97,35 @@ object FormTest extends TestSuite:
         )
         assert(response.statusCode == 200)
         assert(response.text() == "Hello, Charlie! File content is: This is the file content.")
+
+    test("uploaded files are deleted once the request is done"):
+      val paths = java.util.concurrent.LinkedBlockingQueue[java.nio.file.Path]()
+      object app:
+        // streams the upload back: it must still exist while the response is sent
+        @keg.post("/echo")
+        def echo(form: keg.model.UploadFormData): keg.Response[keg.Data] =
+          val path = form.files("file").path
+          paths.put(path)
+          keg.Response(new keg.Data:
+            def headers = Seq("content-type" -> "text/plain")
+            def contentLength = None
+            def write(out: java.io.OutputStream) =
+              java.nio.file.Files.copy(path, out)
+          )
+
+        val routes = keg.routes()
+
+      withServer(app.routes): url =>
+        val response = requests.post(
+          url = s"$url/echo",
+          data = requests.MultiPart(
+            requests.MultiItem("file", "This is the file content.", filename = "test.txt")
+          )
+        )
+        assert(response.text() == "This is the file content.")
+        val path = paths.poll(10, java.util.concurrent.TimeUnit.SECONDS)
+        var i = 0
+        while java.nio.file.Files.exists(path) && i < 100 do
+          Thread.sleep(10)
+          i += 1
+        assert(!java.nio.file.Files.exists(path))
