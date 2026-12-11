@@ -31,7 +31,7 @@ object Main:
 
   @app.get("/static/*")
   def assets(req: keg.Request) =
-    keg.model.Static.fromRequest(req, "/static")
+    keg.model.Static.directory(req, "/static")
 
   // ---------------------------------------------------------------------------
   // DB helpers

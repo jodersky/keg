@@ -2,8 +2,10 @@ package keg.model
 
 import java.io.{InputStream, OutputStream}
 
+/** Media types of files, for `Content-Type` headers. */
 object MimeTypes:
 
+  /** keg's built-in media types, by lowercase file extension. */
   final val ByExtension: Map[String, String] = Map(
     "3gp"  -> "video/3gpp",
     "aac"  -> "audio/aac",
@@ -53,11 +55,14 @@ object MimeTypes:
     "zip"   -> "application/zip",
   )
 
-  def fromPath(path: String): String =
+  /** The media type of a file, by its extension (looked up in lowercase in
+    * `types`); `application/octet-stream` if it has none or an unknown one.
+    */
+  def fromPath(path: String, types: Map[String, String] = ByExtension): String =
     val dotIndex = path.lastIndexOf('.')
     if dotIndex >= 0 && dotIndex < path.length - 1 then
       val extension = path.substring(dotIndex + 1).toLowerCase()
-      ByExtension.get(extension) match
+      types.get(extension) match
         case Some(mimeType) => mimeType
         case None           => "application/octet-stream"
     else
@@ -69,6 +74,45 @@ object Static:
     "Cache-Control" -> "max-age=604800,public,immutable"
   )
 
+  /** Where assets are read from. */
+  sealed trait Source
+
+  /** Classpath resources, e.g. files in a module's `resources` directory,
+    * bundled into the application's jar. Paths are absolute resource names,
+    * e.g. `/assets/index.html`.
+    *
+    * On Scala Native, classpath resources are only available if they are
+    * embedded in the binary; otherwise every asset is missing.
+    */
+  case object Classpath extends Source
+
+  /** The filesystem. Paths are absolute, or relative to the working
+    * directory.
+    */
+  case object Filesystem extends Source
+
+  /** Open the asset at `path`, or null if there is no such regular file. */
+  private def open(from: Source, path: String): Opened | Null = from match
+    case Classpath => keg.main.Platform.openResource(path)
+    case Filesystem => openFile(java.nio.file.Paths.get(path))
+
+  /** An opened asset, and its length if known. */
+  private[keg] case class Opened(in: InputStream, length: Option[Long])
+
+  /** Open a regular file. The length is that of the opened file, even if the
+    * path is replaced in the meantime.
+    */
+  private[keg] def openFile(path: java.nio.file.Path): Opened | Null =
+    try
+      val channel = java.nio.channels.FileChannel.open(path, java.nio.file.StandardOpenOption.READ)
+      // opening a directory succeeds; reading it fails
+      if java.nio.file.Files.isRegularFile(path) then
+        Opened(java.nio.channels.Channels.newInputStream(channel), Some(channel.size()))
+      else
+        channel.close()
+        null
+    catch case _: java.io.IOException => null
+
   // file extensions of precompressed assets, for content encodings whose
   // extension differs from the encoding's name
   private val EncodingExtensions: Map[String, String] = Map(
@@ -76,201 +120,95 @@ object Static:
     "zstd" -> "zst"
   )
 
-  // Asset lookup is abstracted as functions rather than selected by a flag, so
-  // that classpath access is only reachable when a classpath method is actually
-  // used. Scala Native does not support classpath resources and would otherwise
-  // fail to link.
-
-  // note: `getResource` is not implemented on Scala Native, so we check for
-  // existence by opening the resource instead
-  private def resourceExists(path: String): Boolean =
-    val in = this.getClass().getResourceAsStream(path)
-    if in == null then
-      false
-    else
-      in.close()
-      true
-
-  private def resourceOpen(path: String): InputStream =
-    this.getClass().getResourceAsStream(path)
-
-  private def fileExists(path: String): Boolean =
-    java.nio.file.Files.isRegularFile(java.nio.file.Paths.get(path))
-
-  private def fileOpen(path: String): InputStream =
-    java.nio.file.Files.newInputStream(java.nio.file.Paths.get(path))
-
-  private def serve(
-    path: String,
-    headers: Seq[(String, String)],
-    exists: String => Boolean,
-    open: String => InputStream
-  ): RawResponse =
-    if !exists(path) then
-      Response((), 404)
-    else
-      Response(
-        data = new Data:
-          def write(out: OutputStream): Unit =
-            val in = open(path)
-            try
-              in.transferTo(out)
-            finally
-              in.close()
-          def headers: Seq[(String, String)] = Seq()
-          def contentLength: Option[Long] = None
-        ,
-        status = 200,
-        headers = headers
-      )
-
-  /** Serve a single, fixed static asset from the classpath.
+  /** Serve a single, fixed asset.
     *
     * The `Content-Type` header is derived from the path's extension. If the
     * asset does not exist, a 404 response is returned.
     *
     * No restrictions are applied to the path, so never pass user-provided
-    * input to this method. Use [[fromRequest]] to serve assets from a
-    * directory based on the request path instead.
+    * input to this method. Use [[directory]] to serve assets from a directory
+    * based on the request path instead.
     *
-    * Classpath resources are not available on Scala Native; use [[singleFile]]
-    * there.
-    *
-    * Example:
-    * {{{
-    * @keg.get("/")
-    * def index() = keg.Static.single("/assets/index.html")
-    * }}}
-    *
-    * @param path the absolute resource name of the asset, e.g.
-    * `/assets/index.html`
-    * @param headers additional response headers; by default, assets are marked
-    * as publicly cacheable for a week
-    */
-  def single(
-    path: String,
-    headers: Seq[(String, String)] = DefaultHeaders
-  ): RawResponse =
-    serveSingle(path, headers, resourceExists, resourceOpen)
-
-  /** Serve a single, fixed static file from the filesystem.
-    *
-    * This is the filesystem counterpart of [[single]], and behaves the same way
-    * otherwise.
+    * The asset is opened right away, and closed once the request is done (see
+    * [[Scope]]).
     *
     * Example:
-    * {{{
+    * ```scala
     * @keg.get("/")
-    * def index() = keg.Static.singleFile("public/index.html")
-    * }}}
+    * def index(req: keg.Request) = keg.Static.file(req, "/assets/index.html")
+    * ```
     *
-    * @param path the file's path, either absolute or relative to the working
-    * directory
+    * @param request the request: its `Accept-Encoding` header selects a
+    *   precompressed variant, and its scope closes the asset
+    * @param path the asset's path, in `from`
     * @param headers additional response headers; by default, assets are marked
-    * as publicly cacheable for a week
+    *   as publicly cacheable for a week
+    * @param negotiateEncodings content encodings of precompressed variants to
+    *   look for, in order of preference; pass an empty sequence to disable.
+    *   If the client accepts one of them and a sibling asset with the
+    *   encoding's extension exists (e.g. `main.css.gz` for `gzip`, `main.css.br`
+    *   for `br`), that asset is served instead, with a matching
+    *   `Content-Encoding` header.
+    * @param from where to read the asset from
+    * @param mimeTypes the `Content-Type` of assets by file extension
+    *   (lowercase); assets with other extensions are served as
+    *   `application/octet-stream`. To add or change some, extend the default,
+    *   e.g. `keg.MimeTypes.ByExtension + ("wasm" -> "application/wasm")`.
     */
-  def singleFile(
+  def file(
+    request: Request,
     path: String,
-    headers: Seq[(String, String)] = DefaultHeaders
+    headers: Seq[(String, String)] = DefaultHeaders,
+    negotiateEncodings: Seq[String] = Seq("br", "gzip"),
+    from: Source = Classpath,
+    mimeTypes: Map[String, String] = MimeTypes.ByExtension
   ): RawResponse =
-    serveSingle(path, headers, fileExists, fileOpen)
+    serve(request, path, headers, negotiateEncodings, from, mimeTypes)
 
-  private def serveSingle(
-    path: String,
-    headers: Seq[(String, String)],
-    exists: String => Boolean,
-    open: String => InputStream
-  ): RawResponse =
-    serve(path, ("Content-Type" -> MimeTypes.fromPath(path)) +: headers, exists, open)
-
-  /** Serve a static asset from a classpath directory, based on the request
-    * path.
+  /** Serve an asset from a directory, based on the request path.
     *
     * This is meant to be used in wildcard endpoints. The asset's path is
-    * composed of the base directory and the request's remaining path segments,
-    * i.e. the part of the path matched by the wildcard. For example, with a
+    * composed of the directory and the request's remaining path segments, i.e.
+    * the part of the path matched by the wildcard. For example, with a
     * wildcard endpoint under `/static` and directory `/assets`, a request to
-    * `/static/css/main.css` serves the resource `/assets/css/main.css`.
+    * `/static/css/main.css` serves `/assets/css/main.css`.
     *
     * Paths containing `.` or `..` segments are rejected to prevent path
-    * traversal, so it is safe to use with user-provided request paths. The
-    * `Content-Type` header is derived from the requested path's extension. If
-    * the asset does not exist, or the request has no remaining path segments, a
-    * 404 response is returned.
-    *
-    * Precompressed assets are served transparently: if the client accepts one
-    * of `negotiateEncodings` and a sibling asset with the encoding's extension
-    * exists (e.g. `main.css.gz` for `gzip`, `main.css.br` for `br`), that asset
-    * is served instead, with a matching `Content-Encoding` header.
-    *
-    * Classpath resources are not available on Scala Native; use
-    * [[fromRequestFile]] there.
+    * traversal, so it is safe to use with user-provided request paths. If the
+    * asset does not exist, is a directory, or the request has no remaining
+    * path segments, a 404 response is returned. Otherwise it behaves like
+    * [[file]].
     *
     * Example:
-    * {{{
+    * ```scala
     * // in a wildcard endpoint under /static
-    * def assets(req: keg.Request) = keg.Static.fromRequest(req, "/assets")
-    * }}}
+    * def assets(req: keg.Request) = keg.Static.directory(req, "/assets")
     *
-    * @param request the request, whose remaining path segments determine the
-    * asset
-    * @param directory the absolute resource prefix of the assets, e.g. `/assets`
-    * @param headers additional response headers; by default, assets are marked
-    * as publicly cacheable for a week
-    * @param negotiateEncodings content encodings of precompressed variants to
-    * look for, in order of preference; pass an empty sequence to disable
-    */
-  def fromRequest(
-    request: Request,
-    directory: String,
-    headers: Seq[(String, String)] = DefaultHeaders,
-    negotiateEncodings: Seq[String] = Seq("br", "gzip")
-  ): RawResponse =
-    serveFromRequest(request, directory, headers, negotiateEncodings, resourceExists, resourceOpen)
-
-  /** Serve a static file from a filesystem directory, based on the request
-    * path.
-    *
-    * This is the filesystem counterpart of [[fromRequest]], and behaves the
-    * same way otherwise, including path traversal protection and serving of
-    * precompressed files.
-    *
-    * Example:
-    * {{{
     * // in a wildcard endpoint under /files
-    * def files(req: keg.Request) = keg.Static.fromRequestFile(req, "public")
-    * }}}
+    * def files(req: keg.Request) = keg.Static.directory(req, "public", from = keg.Static.Filesystem)
+    * ```
     *
     * @param request the request, whose remaining path segments determine the
-    * file
-    * @param directory the base directory, either absolute or relative to the
-    * working directory
-    * @param headers additional response headers; by default, assets are marked
-    * as publicly cacheable for a week
-    * @param negotiateEncodings content encodings of precompressed variants to
-    * look for, in order of preference; pass an empty sequence to disable
+    *   asset
+    * @param path the directory's path, in `from`
+    * @param headers see [[file]]
+    * @param negotiateEncodings see [[file]]
+    * @param from where to read the asset from
+    * @param mimeTypes see [[file]]
     */
-  def fromRequestFile(
+  def directory(
     request: Request,
-    directory: String,
+    path: String,
     headers: Seq[(String, String)] = DefaultHeaders,
-    negotiateEncodings: Seq[String] = Seq("br", "gzip")
-  ): RawResponse =
-    serveFromRequest(request, directory, headers, negotiateEncodings, fileExists, fileOpen)
-
-  private def serveFromRequest(
-    request: Request,
-    directory: String,
-    headers: Seq[(String, String)],
-    negotiateEncodings: Seq[String],
-    exists: String => Boolean,
-    open: String => InputStream
+    negotiateEncodings: Seq[String] = Seq("br", "gzip"),
+    from: Source = Classpath,
+    mimeTypes: Map[String, String] = MimeTypes.ByExtension
   ): RawResponse =
     if request.remainingPathSegments.isEmpty then
       return Response((), 404)
 
-    val fullPathBuilder = new StringBuilder()
-    fullPathBuilder ++= directory
+    val fullPath = new StringBuilder()
+    fullPath ++= path
     val it = request.remainingPathSegments.iterator
     while it.hasNext do
       val segment = it.next()
@@ -278,14 +216,20 @@ object Static:
         // to err on the safe side, reject paths with .. or .
         return Response((), 404)
       else
-        fullPathBuilder ++= "/"
-        fullPathBuilder ++= segment
+        fullPath ++= "/"
+        fullPath ++= segment
 
-    // requested path
-    val fullPath = fullPathBuilder.result()
+    serve(request, fullPath.result(), headers, negotiateEncodings, from, mimeTypes)
 
-    // actually read path
-    var servedPath = fullPath
+  private def serve(
+    request: Request,
+    path: String,
+    headers: Seq[(String, String)],
+    negotiateEncodings: Seq[String],
+    from: Source,
+    mimeTypes: Map[String, String]
+  ): RawResponse =
+    var opened: Opened | Null = null
     val finalHeaders = Seq.newBuilder[(String, String)]
 
     if negotiateEncodings.nonEmpty then
@@ -294,17 +238,26 @@ object Static:
       if acceptableEncodings.length > 5 then acceptableEncodings = acceptableEncodings.take(5)
 
       val encodingIt = negotiateEncodings.iterator
-      var found = false
-      while encodingIt.hasNext && !found do
+      while encodingIt.hasNext && opened == null do
         val enc = encodingIt.next()
         if acceptableEncodings.contains(enc) then
-          val candidate = fullPath + "." + EncodingExtensions.getOrElse(enc, enc)
-          if exists(candidate) then
-            servedPath = candidate
-            finalHeaders += "Content-Encoding" -> enc
-            found = true
+          opened = open(from, path + "." + EncodingExtensions.getOrElse(enc, enc))
+          if opened != null then finalHeaders += "Content-Encoding" -> enc
 
-    finalHeaders += "Content-Type" ->  MimeTypes.fromPath(fullPath)
-    finalHeaders ++= headers
+    if opened == null then opened = open(from, path)
 
-    serve(servedPath, finalHeaders.result(), exists, open)
+    opened match
+      case null => Response((), 404)
+      case asset: Opened =>
+        request.scope.defer(asset.in.close())
+        finalHeaders += "Content-Type" -> MimeTypes.fromPath(path, mimeTypes)
+        finalHeaders ++= headers
+        Response(
+          data = new Data:
+            def write(out: OutputStream): Unit = asset.in.transferTo(out)
+            def headers: Seq[(String, String)] = Seq()
+            def contentLength: Option[Long] = asset.length
+          ,
+          status = 200,
+          headers = finalHeaders.result()
+        )

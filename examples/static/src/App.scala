@@ -1,20 +1,21 @@
 package app
 
 // Static assets such as stylesheets, scripts, and images can be served with
-// the helpers in `keg.Static`. Each helper comes in two variants: one looking
-// up assets on the classpath (e.g. files in a module's `resources` directory,
-// which get bundled into the application's jar), and one with a `File` suffix
-// looking up assets on the filesystem. Classpath resources are not available
-// on Scala Native, so use the `File` variants there.
+// the helpers in `keg.Static`. By default, they look up assets on the
+// classpath (e.g. files in a module's `resources` directory, which get bundled
+// into the application's jar). Pass `from = keg.Static.Filesystem` to look
+// them up on the filesystem instead. On Scala Native, classpath resources are
+// only available if they are embedded in the binary, so use the filesystem
+// there.
 //
 // #### Single assets
 //
-// `Static.single` serves one fixed asset. Its `Content-Type` is derived from
+// `Static.file` serves one fixed asset. Its `Content-Type` is derived from
 // the file extension.
 //snippet:start
 @keg.get("/")
-def index() =
-  keg.Static.single("/assets/index.html")
+def index(req: keg.Request) =
+  keg.Static.file(req, "/assets/index.html")
 //snippet:end
 /* usage snippet
 $ curl http://localhost:8080/
@@ -27,26 +28,26 @@ $ curl http://localhost:8080/
 
 // #### Directories
 //
-// `Static.fromRequest` serves assets from a directory, using the part of the
+// `Static.directory` serves assets from a directory, using the part of the
 // request path matched by a wildcard endpoint. Here, a request to
 // `/static/main.css` serves the classpath resource `/assets/main.css`:
 //snippet:start
 @keg.get("/static/*")
 def assets(req: keg.Request) =
-  keg.Static.fromRequest(req, "/assets")
+  keg.Static.directory(req, "/assets")
 //snippet:end
 /* usage snippet
 $ curl http://localhost:8080/static/main.css
 h1 { color: teal; }
 */
 
-// To serve files from the filesystem instead, use `fromRequestFile` (or
-// `singleFile` for a single file). Relative paths are resolved against the
-// server's working directory:
+// To serve files from the filesystem instead, pass `from =
+// keg.Static.Filesystem` (to `file` as well as to `directory`). Relative paths
+// are resolved against the server's working directory:
 //snippet:start
 @keg.get("/files/*")
 def files(req: keg.Request) =
-  keg.Static.fromRequestFile(req, "public")
+  keg.Static.directory(req, "public", from = keg.Static.Filesystem)
 //snippet:end
 /* usage snippet
 $ curl http://localhost:8080/files/hello.txt
@@ -64,7 +65,7 @@ HTTP/1.1 404 Not Found
 // #### Precompressed assets
 //
 // If the client accepts a compressed encoding and a precompressed variant of an
-// asset exists next to it (e.g. `main.css.gz`), `fromRequest` serves that
+// asset exists next to it (e.g. `main.css.gz`), `Static` serves that
 // variant instead, with the appropriate `Content-Encoding` header. By default,
 // `br` and `gzip` are negotiated, in that order.
 /* usage snippet

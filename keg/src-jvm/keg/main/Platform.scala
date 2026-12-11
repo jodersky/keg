@@ -25,3 +25,22 @@ object Platform:
 
   def httpdClientCertificate(req: keg.httpd.Request): Option[keg.model.ClientCertificate] =
     req.tlsSession().flatMap(Ssl.extractClientCert)
+
+  /** Open a classpath resource, or null if there is no such resource or it is
+    * a directory (whose stream would be a listing of its entries).
+    */
+  def openResource(path: String): keg.model.Static.Opened | Null =
+    val url = getClass.getResource(path)
+    if url == null then null
+    else url.openConnection() match
+      case jar: java.net.JarURLConnection =>
+        val entry = jar.getJarEntry
+        if entry == null || entry.isDirectory then null
+        else
+          val length = entry.getSize
+          keg.model.Static.Opened(jar.getInputStream, if length >= 0 then Some(length) else None)
+      case _ if url.getProtocol == "file" =>
+        keg.model.Static.openFile(java.nio.file.Paths.get(url.toURI))
+      case other =>
+        val length = other.getContentLengthLong
+        keg.model.Static.Opened(other.getInputStream, if length >= 0 then Some(length) else None)

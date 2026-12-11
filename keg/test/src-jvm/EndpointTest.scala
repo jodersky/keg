@@ -284,7 +284,7 @@ object EndpointTest extends TestSuite:
         keg.Endpoint(
           "/static/*", Seq("GET"),
           invoke = (req: keg.Request) =>
-            keg.model.Static.fromRequest(req, "/foo"),
+            keg.model.Static.directory(req, "/foo"),
           meta = keg.EndpointMeta()
         )
       )
@@ -319,6 +319,27 @@ object EndpointTest extends TestSuite:
         assert(response8.statusCode == 200)
         assert(response8.headers("content-type") == Seq("application/octet-stream"))
 
+        // a directory is not an asset (and its listing is not served)
+        val response9 = requests.get(s"$baseUrl/static/bar", check = false)
+        assert(response9.statusCode == 404)
+
+        // the length is known up front: not chunked
+        assert(response5.headers("content-length") == Seq("13"))
+
+
+    test("static media types"):
+      val endpoints = Seq(
+        keg.Endpoint(
+          "/static/*", Seq("GET"),
+          invoke = (req: keg.Request) =>
+            keg.Static.directory(req, "/foo", mimeTypes = keg.MimeTypes.ByExtension + ("txt" -> "text/x-custom")),
+          meta = keg.EndpointMeta()
+        )
+      )
+
+      withServer(endpoints): baseUrl =>
+        assert(requests.get(s"$baseUrl/static/bar/a.txt").headers("content-type") == Seq("text/x-custom"))
+        assert(requests.get(s"$baseUrl/static/bar/b.png").headers("content-type") == Seq("image/png"))
 
     test("static files"):
       val endpoints = Seq(
@@ -326,7 +347,7 @@ object EndpointTest extends TestSuite:
           "/static/*", Seq("GET"),
           invoke = (req: keg.Request) =>
             val root = sys.env("MILL_WORKSPACE_ROOT")
-              keg.model.Static.fromRequestFile(req, s"$root/keg/test/resources/foo"),
+              keg.model.Static.directory(req, s"$root/keg/test/resources/foo", from = keg.Static.Filesystem),
           meta = keg.EndpointMeta()
         )
       )
@@ -360,3 +381,10 @@ object EndpointTest extends TestSuite:
         val response8 = requests.get(s"$baseUrl/static/bar/file", check = false)
         assert(response8.statusCode == 200)
         assert(response8.headers("content-type") == Seq("application/octet-stream"))
+
+        // a directory is not an asset (and its listing is not served)
+        val response9 = requests.get(s"$baseUrl/static/bar", check = false)
+        assert(response9.statusCode == 404)
+
+        // the length is known up front: not chunked
+        assert(response5.headers("content-length") == Seq("13"))

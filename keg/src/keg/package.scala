@@ -16,6 +16,7 @@ export keg.model.EndpointMeta
 export keg.model.Recovery
 export keg.model.RawResponse
 export keg.model.Static
+export keg.model.MimeTypes
 export keg.model.Ws
 export keg.model.WsConnection
 

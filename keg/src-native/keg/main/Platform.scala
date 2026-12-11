@@ -16,3 +16,10 @@ object Platform:
     throw new UnsupportedOperationException("HTTPS is not supported on this platform")
 
   def httpdClientCertificate(req: keg.httpd.Request): Option[keg.model.ClientCertificate] = None
+
+  /** Open a classpath resource, or null if there is none. Resources are only
+    * available if they are embedded in the binary.
+    */
+  def openResource(path: String): keg.model.Static.Opened | Null =
+    val in = getClass.getResourceAsStream(path)
+    if in == null then null else keg.model.Static.Opened(in, None)
