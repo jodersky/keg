@@ -1,65 +1,89 @@
 package keg.util
 
-/**
-  * A multidict is a map that can associate a sequence of values to a given key.
-  * Access by default returns the first value associated to a key, but all the
-  * values can be accessed through `getAll`.
+/** Named values, where a name can have several values: query parameters or
+  * form fields.
   *
-  * All operations are strict. A key whose sequence of values is empty is
-  * treated as absent.
+  * Names are compared exactly: unlike HTTP header names, query parameter and
+  * form field names are case-sensitive. The fields keep their order, also
+  * across names. Access by name returns the first value of a name; all its
+  * values are returned by `getAll`.
   *
-  * @tparam K the type of keys
+  * Lookups are linear in the number of fields, which suits the small number
+  * of fields of queries and forms.
+  *
   * @tparam V the type of values
   */
-case class MultiDict[K, V](underlying: collection.Map[K, Iterable[V]]):
+final class MultiDict[V] private (val items: Vector[(String, V)]):
 
-  def get(key: K): Option[V] = underlying.get(key).flatMap(_.headOption)
-  def getOrElse(key: K, default: => V): V = get(key).getOrElse(default)
-  def getAll(key: K): Iterable[V] = underlying.getOrElse(key, Seq.empty)
+  /** The first value of `name`. */
+  def get(name: String): Option[V] =
+    items.collectFirst { case (n, v) if n == name => v }
 
-  def contains(key: K): Boolean = get(key).isDefined
+  /** The first value of `name`, or `default`. */
+  def getOrElse(name: String, default: => V): V = get(name).getOrElse(default)
 
-  def apply(key: K): V = get(key).getOrElse(throw new NoSuchElementException(s"key not found: $key"))
+  /** All values of `name`, in order. */
+  def getAll(name: String): Seq[V] = items.collect { case (n, v) if n == name => v }
 
-  def map(fn: (K, V) => (K, V)): MultiDict[K, V] =
-    MultiDict.fromPairs(items.map(fn.tupled))
+  def contains(name: String): Boolean = items.exists(_._1 == name)
 
-  def flatMap(fn: (K, V) => Seq[(K, V)]): MultiDict[K, V] =
-    MultiDict.fromPairs(items.flatMap(fn.tupled))
+  /** The first value of `name`.
+    *
+    * @throws NoSuchElementException if there is none
+    */
+  def apply(name: String): V =
+    get(name).getOrElse(throw new NoSuchElementException(s"key not found: $name"))
 
-  def mapValues(fn: V => V): MultiDict[K, V] =
-    MultiDict(underlying.map((k, vs) => k -> vs.map(fn)))
+  /** These fields followed by `field`. */
+  def +(field: (String, V)): MultiDict[V] = MultiDict.of(items :+ field)
 
-  /** Values of keys which are mapped to the same key are merged. */
-  def mapKeys(fn: K => K): MultiDict[K, V] =
-    MultiDict.fromPairs(items.map((k, v) => fn(k) -> v))
+  def map[W](fn: (String, V) => (String, W)): MultiDict[W] =
+    MultiDict.of(items.map(fn.tupled))
 
-  def filterKeys(fn: K => Boolean): MultiDict[K, V] =
-    MultiDict(underlying.filter((k, _) => fn(k)))
+  def flatMap[W](fn: (String, V) => IterableOnce[(String, W)]): MultiDict[W] =
+    MultiDict.of(items.flatMap(fn.tupled))
 
-  /** Keys left without any value are removed. */
-  def filterValues(fn: V => Boolean): MultiDict[K, V] =
-    MultiDict.fromPairs(items.filter((_, v) => fn(v)))
+  def mapValues[W](fn: V => W): MultiDict[W] =
+    MultiDict.of(items.map((n, v) => n -> fn(v)))
 
-  /** Keys left without any value are removed. */
-  def filter(fn: (K, V) => Boolean): MultiDict[K, V] =
-    MultiDict.fromPairs(items.filter(fn.tupled))
+  def mapKeys(fn: String => String): MultiDict[V] =
+    MultiDict.of(items.map((n, v) => fn(n) -> v))
 
-  def keys: Iterable[K] = underlying.collect { case (k, vs) if vs.nonEmpty => k }
+  def filterKeys(fn: String => Boolean): MultiDict[V] =
+    MultiDict.of(items.filter((n, _) => fn(n)))
+
+  def filterValues(fn: V => Boolean): MultiDict[V] =
+    MultiDict.of(items.filter((_, v) => fn(v)))
+
+  def filter(fn: (String, V) => Boolean): MultiDict[V] =
+    MultiDict.of(items.filter(fn.tupled))
+
+  /** The names, each once, in the order of their first value. */
+  def keys: Seq[String] = items.map(_._1).distinct
+
+  /** All values, in order. */
   def values: Seq[V] = items.map(_._2)
 
-  /** All key-value pairs. The values of each key are in order. */
-  def items: Seq[(K, V)] = underlying.toSeq.flatMap((k, vs) => vs.map(v => k -> v))
+  def isEmpty: Boolean = items.isEmpty
+  def nonEmpty: Boolean = items.nonEmpty
 
-  def isEmpty: Boolean = !underlying.exists((_, vs) => vs.nonEmpty)
-  def nonEmpty: Boolean = !isEmpty
+  override def equals(other: Any): Boolean = other match
+    case md: MultiDict[?] => items == md.items
+    case _ => false
+
+  override def hashCode(): Int = items.hashCode()
+
+  override def toString: String =
+    items.map((n, v) => s"$n -> $v").mkString("MultiDict(", ", ", ")")
 
 object MultiDict:
-  def empty[K, V]: MultiDict[K, V] = MultiDict(Map.empty)
+  def empty[V]: MultiDict[V] = of(Vector.empty)
 
-  /** Builds a multidict from key-value pairs. The values of each key keep the
-    * order in which they appear in `pairs`. */
-  def fromPairs[K, V](pairs: Iterable[(K, V)]): MultiDict[K, V] =
-    // toSeq: groupMap builds values with the factory of `pairs`, which may be
-    // a mutable collection
-    MultiDict(pairs.groupMap(_._1)(_._2).map((k, vs) => k -> vs.toSeq))
+  /** The fields, in order. */
+  def apply[V](fields: (String, V)*): MultiDict[V] = of(fields.toVector)
+
+  /** The fields, in order. */
+  def fromPairs[V](fields: IterableOnce[(String, V)]): MultiDict[V] =
+    of(Vector.from(fields))
+
+  private def of[V](items: Vector[(String, V)]): MultiDict[V] = new MultiDict(items)

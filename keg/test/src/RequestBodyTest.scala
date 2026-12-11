@@ -10,7 +10,7 @@ object RequestBodyTest extends TestSuite:
     Request(
       method = "POST",
       target = "/",
-      headers = keg.util.MultiDict.empty,
+      headers = keg.Headers.empty,
       pathParams = Map.empty,
       remainingPathSegments = IndexedSeq.empty,
       cookies = Map.empty,

@@ -9,7 +9,7 @@ object DerivationTest extends TestSuite:
     keg.Request(
       method = "POST",
       target = "/",
-      headers = MultiDict.empty,
+      headers = keg.Headers.empty,
       pathParams = Map(),
       remainingPathSegments = IndexedSeq(),
       cookies = Map(),
@@ -53,7 +53,7 @@ object DerivationTest extends TestSuite:
         keg.Request(
           method = "GET",
           target = "/hello/Alice€/42/some/extra/path",
-          headers = MultiDict.empty,
+          headers = keg.Headers.empty,
           pathParams = Map("name" -> "Alice€", "suffix" -> "42"),
           remainingPathSegments = IndexedSeq("some", "extra", "path"),
           cookies = Map(),
@@ -89,7 +89,7 @@ object DerivationTest extends TestSuite:
       test("the body parameter is extracted last"):
         events.clear()
         val req = postRequest("hello", events)
-        val res = ep.invoke(req.copy(headers = MultiDict.fromPairs(Seq("x-ok" -> "1"))))
+        val res = ep.invoke(req.copy(headers = keg.Headers.of("x-ok" -> "1")))
         assert(text(res) == "got hello")
         assert(events.toList == List("check", "body"))
 

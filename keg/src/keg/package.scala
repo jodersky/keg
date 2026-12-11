@@ -9,6 +9,8 @@ export keg.model.Cookie
 export keg.model.WsResponse
 export keg.model.HttpExchangeResponse
 export keg.model.BodyOptions
+export keg.httpd.Headers
+export keg.httpd.DataRate
 export keg.model.Scope
 export keg.model.Route
 export keg.model.Endpoint

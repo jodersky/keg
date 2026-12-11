@@ -10,7 +10,7 @@ import scala.concurrent.duration.Duration
   * @param uri
   *   The full request URI, including query string.
   * @param headers
-  *   The request headers. Always lowercase.
+  *   The request headers. Lookups ignore the case of names.
   * @param pathParams
   *   The path parameters extracted from the URL. For example, for a route
   *   `/users/:id`, the path parameter `id` would be extracted here.
@@ -51,7 +51,7 @@ case class Request(
     // exchange: HttpServerExchange,
     method: String,
     target: String, // the raw request target (e.g. "/path?query=string"), before URL decoding
-    headers: MultiDict[String, String],
+    headers: keg.httpd.Headers,
     pathParams: Map[String, String],
     remainingPathSegments: collection.IndexedSeq[String],
     cookies: Map[String, Cookie],
@@ -72,7 +72,7 @@ case class Request(
   val queryString: String =
     if qi == -1 then "" else target.substring(qi + 1)
 
-  val params: MultiDict[String, String] =
+  val params: MultiDict[String] =
     if qi == -1 then MultiDict.empty
     else keg.util.Util.decodeQueryString(queryString)
 

@@ -13,8 +13,8 @@ package keg.model
   * goes for `fields`.
   */
 case class UploadFormData(
-  fields: keg.util.MultiDict[String, String],
-  files: keg.util.MultiDict[String, UploadFormData.File]
+  fields: keg.util.MultiDict[String],
+  files: keg.util.MultiDict[UploadFormData.File]
 )
 
 object UploadFormData:

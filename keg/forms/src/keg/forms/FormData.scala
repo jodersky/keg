@@ -9,4 +9,4 @@ import keg.util.MultiDict
   * `fields.get(name)` return the first value; `fields.getAll(name)` returns
   * all of them, in order.
   */
-case class FormData(fields: MultiDict[String, String])
+case class FormData(fields: MultiDict[String])

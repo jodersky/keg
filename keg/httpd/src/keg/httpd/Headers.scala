@@ -21,6 +21,12 @@ final class Headers private[httpd] (
       i += 1
     None
 
+  /** The first value of a field, or `default`. */
+  def getOrElse(name: String, default: => String): String = get(name).getOrElse(default)
+
+  /** Whether the field is present. */
+  def contains(name: String): Boolean = get(name).isDefined
+
   /** All values of a field. */
   def getAll(name: String): Seq[String] =
     val b = Seq.newBuilder[String]
@@ -36,6 +42,66 @@ final class Headers private[httpd] (
     while i < size do
       f(names(i), values(i))
       i += 1
+
+  /** All fields, in the order received. */
+  def iterator: Iterator[(String, String)] =
+    Iterator.range(0, size).map(i => names(i) -> values(i))
+
+  /** These fields followed by `field`, another value if the field is present
+    * already.
+    *
+    * @throws IllegalArgumentException as [[Headers.of]]
+    */
+  def +(field: (String, String)): Headers =
+    val b = new Headers.Builder
+    foreach(b.add)
+    Headers.addChecked(b, field._1, field._2)
+    b.result()
+
+  /** These fields with `name` set to `value` only: its first value is
+    * replaced, the others removed. Appended if the field is absent.
+    *
+    * @throws IllegalArgumentException as [[Headers.of]]
+    */
+  def updated(name: String, value: String): Headers =
+    val b = new Headers.Builder
+    var replaced = false
+    foreach: (n, v) =>
+      if !Syntax.nameEquals(n, name) then b.add(n, v)
+      else if !replaced then
+        Headers.addChecked(b, name, value)
+        replaced = true
+    if !replaced then Headers.addChecked(b, name, value)
+    b.result()
+
+  /** These fields without `name`. */
+  def removed(name: String): Headers = filter((n, _) => !Syntax.nameEquals(n, name))
+
+  /** The fields for which `f` holds, in order. */
+  def filter(f: (String, String) => Boolean): Headers =
+    val b = new Headers.Builder
+    foreach((n, v) => if f(n, v) then b.add(n, v))
+    b.result()
+
+  /** Each field replaced by the one `f` returns, in order.
+    *
+    * @throws IllegalArgumentException as [[Headers.of]]
+    */
+  def map(f: (String, String) => (String, String)): Headers =
+    val b = new Headers.Builder
+    foreach: (n, v) =>
+      val (n1, v1) = f(n, v)
+      Headers.addChecked(b, n1, v1)
+    b.result()
+
+  /** Each field replaced by the fields `f` returns, in order.
+    *
+    * @throws IllegalArgumentException as [[Headers.of]]
+    */
+  def flatMap(f: (String, String) => IterableOnce[(String, String)]): Headers =
+    val b = new Headers.Builder
+    foreach((n, v) => f(n, v).iterator.foreach((n1, v1) => Headers.addChecked(b, n1, v1)))
+    b.result()
 
   override def equals(other: Any): Boolean = other match
     case h: Headers =>
@@ -75,11 +141,14 @@ object Headers:
     */
   def of(fields: (String, String)*): Headers =
     val b = new Builder
-    for (name, value) <- fields do
-      require(Syntax.isToken(name), s"invalid header name: '$name'")
-      require(Syntax.isFieldValue(value), s"invalid value for header '$name'")
-      b.add(Syntax.toLowerAscii(name), value)
+    for (name, value) <- fields do addChecked(b, name, value)
     b.result()
+
+  /** Add a field to `b`, checked and with its name lowercased, as in [[of]]. */
+  private def addChecked(b: Builder, name: String, value: String): Unit =
+    require(Syntax.isToken(name), s"invalid header name: '$name'")
+    require(Syntax.isFieldValue(value), s"invalid value for header '$name'")
+    b.add(Syntax.toLowerAscii(name), value)
 
   /** Unchecked builder; callers are responsible for valid, lowercase names. */
   private[httpd] final class Builder:

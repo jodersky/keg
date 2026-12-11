@@ -14,15 +14,14 @@ object WebAppUtil:
     * for details and rationale behind the rules implemented here.
     *
     * @param method The HTTP method of the request (case sensitive)
-    * @param headers The HTTP headers of the request, as a map from header name
-    * to a sequence of values.
+    * @param headers The HTTP headers of the request
     * @param allowedOrigins The set of allowed origins for cross-origin
     * requests. This is used to allow certain cross-origin requests, e.g. from a
     * trusted single-page application running on a different origin.
     */
   def checkCsrf(
       method: String,
-      headers: MultiDict[String, String],
+      headers: keg.httpd.Headers,
       allowedOrigins: Set[String]
   ): Boolean =
     // val method = method.toUpperCase()
@@ -91,7 +90,7 @@ object WebAppUtil:
     * Only call this for requests that are actually upgraded.
     */
   def checkWebsocketOrigin(
-      headers: MultiDict[String, String],
+      headers: keg.httpd.Headers,
       allowedOrigins: Set[String]
   ): Boolean =
     headers.get("origin") match

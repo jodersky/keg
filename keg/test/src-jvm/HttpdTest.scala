@@ -82,6 +82,7 @@ object HttpdTest extends TestSuite:
       assert(seen.target == "/a%20b?x=1")
       assert(seen.path == "/a b")
       assert(seen.headers.get("x-custom") == Some("v"))
+      assert(seen.headers.get("X-Custom") == Some("v")) // lookups ignore case
       assert(seen.cookies.map((k, c) => k -> c.value) == Map("a" -> "1", "b" -> "2"))
       assert(seen.remoteIp.isLoopbackAddress)
       assert(seen.clientCertificate.isEmpty)

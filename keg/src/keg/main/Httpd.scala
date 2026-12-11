@@ -14,9 +14,7 @@ private[keg] object Httpd:
     * or handling it failed.
     */
   def handler(kegHandler: Request => RawResponse): (h.Request, h.Response) => Unit = (req, res) =>
-    val pairs = Seq.newBuilder[(String, String)]
-    req.headers().foreach((name, value) => pairs += name -> value)
-    val headers = keg.util.MultiDict.fromPairs(pairs.result())
+    val headers = req.headers()
 
     // websockets over HTTP/2 are CONNECT requests (RFC 8441): keg routes them
     // as in HTTP/1.1

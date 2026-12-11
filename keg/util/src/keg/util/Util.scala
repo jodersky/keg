@@ -122,11 +122,11 @@ object Util {
     output.mkString
   }
 
-  def decodeQueryString(qstring: String, maxParams: Int = 1024): MultiDict[String, String] =
+  def decodeQueryString(qstring: String, maxParams: Int = 1024): MultiDict[String] =
     import collection.mutable as m
     import java.net.URLDecoder.decode as urlDecode
 
-    val params = m.Map[String, m.ListBuffer[String]]()
+    val params = Vector.newBuilder[(String, String)]
 
     val l = qstring.length
     var i = 0
@@ -154,13 +154,12 @@ object Util {
         readValue()
       else
         value = ""
-      val values = params.getOrElseUpdate(name, m.ListBuffer[String]())
-      values += value
+      params += name -> value
       paramsRead += 1
       if i < l && qstring.charAt(i) == '&' then
         i += 1
       else if i < l && qstring.charAt(i) == '#' then
         i = l
 
-    MultiDict(params)
+    MultiDict.fromPairs(params.result())
 }
