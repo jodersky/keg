@@ -38,22 +38,17 @@ class AdminModule(
   private val refreshTokenRepo = RefreshTokenRepository(db)
 
   private given app.FromRequest[CanAdmin] with
-    def fromRequest(request: keg.Request, ctx: app.Context) =
-      summon[app.FromRequest[User]].fromRequest(request, ctx) match
-        case keg.Result.Continue(u) =>
-          userInfoRepo.findByUserId(u.id) match
-            case Some(info) =>
-              if info.roles.contains("admin") then
-                keg.Result.Continue(CanAdmin(u))
-              else
-                keg.Result.Abort(403, "Forbidden")
-            case None =>
-              // User exists in token but not in repo; treat as unauthorized
-              keg.Result.Abort(401, "Unauthorized")
-        case keg.Result.Abort(r, m) =>
-          keg.Result.Abort(r, m)
-        case keg.Result.Respond(r) =>
-          keg.Result.Respond(r)
+    def fromRequest(request: keg.Request, ctx: app.Context): Either[app.Reply, CanAdmin] =
+      summon[app.FromRequest[User]].fromRequest(request, ctx).flatMap: u =>
+        userInfoRepo.findByUserId(u.id) match
+          case Some(info) =>
+            if info.roles.contains("admin") then
+              Right(CanAdmin(u))
+            else
+              Left(keg.Response("Forbidden", 403))
+          case None =>
+            // User exists in token but not in repo; treat as unauthorized
+            Left(keg.Response("Unauthorized", 401))
 
   private given Conversion[h.Frag, keg.Data] = (frag: h.Frag) =>
     new keg.Data:

@@ -76,7 +76,7 @@ $ curl "http://localhost:8080/add/3/4"
 $ curl "http://localhost:8080/add/3/foo" -i
 HTTP/1.1 400 Bad Request
 ...
-Parameter 'y' is invalid: Invalid integer in path
+Invalid integer in path
 ...
 */
 
@@ -90,9 +90,9 @@ object UserId:
   given keg.FromPath[UserId] with
     def fromPath(segment: String, ctx: Unit) =
       if segment.startsWith("abc") then
-        keg.Result.Continue(UserId(segment))
+        Right(UserId(segment))
       else
-        keg.Result.Abort(400, "User ID must start with 'abc'")
+        Left(keg.Response("User ID must start with 'abc'", 400))
 // and then we can use `UserId` as a parameter type in our endpoint:
 @keg.get("/users/:id")
 def getUser(id: UserId) =
@@ -106,7 +106,7 @@ User ID: abc123
 $ curl "http://localhost:8080/users/xyz123" -i
 HTTP/1.1 400 Bad Request
 ...
-Parameter 'id' is invalid: User ID must start with 'abc'
+User ID must start with 'abc'
 */
 
 // #### Wildcard parameters

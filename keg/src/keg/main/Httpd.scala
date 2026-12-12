@@ -31,7 +31,7 @@ private[keg] object Httpd:
       cookies = Cookie.fromHeaderValue(headers.getAll("cookie").toSeq).map(c => c.name -> c).toMap,
       session = Map.empty,
       flash = Map.empty,
-      body = options => req.body(options.maxSize, options.timeout, options.minRate),
+      body = options => BodyStream.open(req.body(options.maxSize, options.timeout, options.minRate)),
       remoteIp = req.remoteAddress() match
         case a: java.net.InetSocketAddress => a.getAddress
         case _ => java.net.InetAddress.getLoopbackAddress, // only TCP listeners for now

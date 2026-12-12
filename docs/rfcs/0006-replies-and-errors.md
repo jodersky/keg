@@ -16,14 +16,17 @@ parameters. A trait gets:
   reply.
 
 `FromPath`, `FromRequest` and `FromBody` return `Either[Reply, A]`, and
-`ToResponse` converts to `Reply`. The built-in instances report a bad
-parameter with `fail(code, message, ctx): Reply`, which a trait can override,
-instead of aborting to a global recovery.
+`ToResponse` converts to `Reply`.
 
-`Result`, `AbortException` and `@keg.error` are removed. Errors that occur
-outside of any endpoint are rendered by a `handleError` parameter of the server.
-Without recoveries, `Route` has a single subtype, and is replaced by
-`Endpoint`.
+Errors are reported with one public exception, `keg.HttpException(code,
+message)`, which `keg.abort` throws. The built-in instances throw it for an
+invalid parameter, and keg throws it for its own rejections, e.g. a path with
+no route or a body over the size limit. Exceptions from keg-httpd don't reach
+user code. Exceptions that escape an endpoint are rendered by a `handleError`
+parameter of the server.
+
+`Result`, `AbortException` and `@keg.error` are removed. Without recoveries,
+`Route` has a single subtype, and is replaced by `Endpoint`.
 
 Keg works out of the box, and lets users adopt its advanced features
 incrementally. This is one of its core tenets, and the proposal keeps it: the
@@ -54,7 +57,8 @@ trait BaseApi:
 `parseContext`, extracts the parameters, calls the method and converts its
 return value with `ToResponse`. When an instance returns `Abort`, the generated
 code throws an `AbortException`, which the server catches and hands to the
-server's single recovery to render. The recovery is a method annotated with
+server's single recovery to render. Endpoints can throw it too, with
+`keg.abort(code, message)`. The recovery is a method annotated with
 `@keg.error`, passed to the server among the routes, or a default one.
 
 The default config trait, `keg.Api`, has `type Context = Unit`, and mixes in
@@ -72,9 +76,9 @@ The default config trait, `keg.Api`, has `type Context = Unit`, and mixes in
 2. **Errors are rendered globally.** A bad parameter becomes an `Abort`, then
    an exception, then a call to the one recovery of the server. An
    application with an HTML site and a JSON API under the same server cannot
-   render "Parameter 'id' is invalid" as an HTML page for one and as a JSON
-   object for the other, except by inspecting the request or the endpoint in
-   the recovery. The recovery also has no access to the `Context`, which may be
+   render an invalid parameter as an HTML page for one and as a JSON object
+   for the other, except by inspecting the request or the endpoint in the
+   recovery. The recovery also has no access to the `Context`, which may be
    needed to render the error (the user's language, for instance).
 
 3. **Nothing runs around an endpoint.** `parseContext` runs before the
@@ -87,6 +91,10 @@ The default config trait, `keg.Api`, has `type Context = Unit`, and mixes in
 4. **The recovery is passed as a route.** `@keg.error` marks a method that is
    collected by `routes()` like an endpoint, but isn't one. Two recoveries are
    detected only when the server starts ("Duplicate recovery").
+
+5. **keg-httpd's exceptions leak.** Reading a body over the size limit throws
+   `keg.httpd.PayloadTooLargeException`, which the built-in instances, the
+   recovery and any endpoint reading the body itself have to know about.
 
 ## Proposal
 
@@ -120,8 +128,40 @@ it.
 it receives the endpoint as a function, `next`, it can do anything around it:
 open a transaction, catch exceptions, add headers, measure time.
 
-An instance rejects a request by returning `Left(reply)`, with any reply, e.g.
-a redirect to a login page.
+An instance rejects a request by returning `Left(reply)`, with any reply of
+its trait, e.g. a redirect to a login page.
+
+### HttpException
+
+```scala
+class HttpException(val code: Int, val message: String = <reason phrase>)
+    extends Exception(message)
+
+def abort(code: Int, message: String = <reason phrase>): Nothing =
+  throw HttpException(code, message)
+```
+
+An `HttpException` is an error to report to the client, with its status code.
+Its message is meant for the client, and is shown to it by default; the
+message defaults to the code's reason phrase, e.g. "Not Found". A message may
+echo input from the client, so a handler rendering it in HTML must escape it.
+
+It is thrown by:
+
+- endpoints, with `keg.abort(404)` or `keg.abort(400, "x must be positive")`;
+- the built-in instances, for an invalid parameter, e.g. `HttpException(400,
+  "Invalid integer in path")` or `HttpException(400, "Invalid JSON: ...")`;
+- the request's body helpers (`req.text`, `req.bytes`, `req.body`), for a body
+  over the size limit (413). The stream `req.body` returns is wrapped by keg,
+  so it throws the `HttpException` too, while the endpoint reads it;
+- the server, for a request that matches no route (404), a path that matches
+  but not for the request's method (405), the CSRF check (403), or a
+  malformed request (400).
+
+The only keg-httpd exceptions left in user code are those for a client that
+is gone or too slow (connection closed, stream reset, timeout). They pass
+through it unchanged: there is no one left to respond to, so the server
+catches them before `handleError`, and drops the exchange.
 
 ### The standard traits
 
@@ -130,33 +170,17 @@ they handle:
 
 ```scala
 /** Built-in `FromPath`, `FromRequest` and `FromBody` instances. */
-trait StandardFroms extends BaseApi:
-  /** The reply for a request rejected by a built-in instance. */
-  def fail(code: Int, message: String, ctx: Context): Reply
-  ...
+trait StandardFroms extends BaseApi
 
 /** Raw replies, and the built-in `ToResponse` instances. */
 trait RawReplies extends BaseApi:
   type Reply = RawResponse
-  def fail(code: Int, message: String, ctx: Context): Reply =
-    Response(message, code)
-  ...
 ```
 
-The built-in extractors only need `fail`, so they work with any `Reply`: when
-a parameter is invalid they return `Left(fail(400, "...", ctx))`, and the trait
-decides how the rejection looks. `fail` is not part of `BaseApi`: a trait that
-doesn't use the built-in extractors doesn't need it.
-
-The built-in `ToResponse` instances (`String`, `Array[Byte]`, `Response[A]`,
-JSON, ...) produce a `RawResponse`, so they are in `RawReplies`, together with
-a default `fail`.
-
-The default `fail` always responds with its message. The built-in extractors'
-messages describe the client's own request, e.g. "Parameter 'id' is invalid",
-and a client needs them to correct it. Today, they are shown only in debug
-mode, and replaced by the status code's reason phrase otherwise. A message may
-echo input from the client, so a trait rendering it in HTML must escape it.
+The built-in extractors reject a request by throwing an `HttpException`, so
+they work with any `Reply`: they never return a `Left`. The built-in
+`ToResponse` instances (`String`, `Array[Byte]`, `Response[A]`, JSON, ...)
+produce a `RawResponse`, so they are in `RawReplies`.
 
 ### The default trait
 
@@ -167,6 +191,69 @@ trait Api extends StandardFroms with RawReplies with ExtraFroms:
   type Context = Unit
   def wrap(req: Request, next: Context => Reply) = next(())
 ```
+
+### Errors outside of the trait
+
+An exception that escapes `wrap`, `HttpException` or not, and the server's own
+rejections, are rendered by a function passed to the server:
+
+```scala
+keg.Server(routes, handleError = (req: Request, error: Throwable) => ...)
+```
+
+The default `handleError`:
+
+- responds to an `HttpException` with its message and code;
+- logs any other exception, and responds with "Internal Server Error" and a
+  500, never with the exception's message, which may contain sensitive
+  information.
+
+The server doesn't log exceptions itself: `handleError` decides, e.g. to
+report them to an external service. A custom `handleError` handles
+`HttpException` first, and treats the rest as bugs:
+
+```scala
+keg.Server(
+  routes,
+  handleError = (req, error) =>
+    error match
+      case e: keg.HttpException =>
+        keg.Response(errorPage(e.code, e.message), e.code)
+      case e =>
+        logger.error("Uncaught exception", e)
+        keg.Response(errorPage(500, "Internal Server Error"), 500)
+)
+```
+
+`handleError` should not throw: its exceptions reach keg-httpd, which closes
+the connection.
+
+### Handling errors, step by step
+
+From the simplest to the most specific, an application handles errors by:
+
+1. **Returning a response with a status code** from the endpoint, e.g.
+   `keg.Response("no such user", 404)`.
+2. **Aborting** with `keg.abort(404)`, from anywhere in the endpoint's code,
+   e.g. halfway through it or in a callback. The endpoint's result type is
+   unaffected.
+3. **A custom `handleError`**, which renders all errors of the server,
+   including the built-in instances' and the server's own rejections.
+4. **Catching errors in a trait's `wrap`**, for the endpoints of that trait
+   only, e.g. to render them as JSON for an API, and as HTML for the rest of
+   the site:
+
+   ```scala
+   object api extends keg.Api:
+     override def wrap(req: Request, next: Context => Reply) =
+       try next(())
+       catch case e: keg.HttpException =>
+         keg.Response(ujson.Obj("error" -> e.message), e.code)
+   ```
+
+5. **A trait's own instances returning `Left(reply)`**, typically through a
+   helper of the trait building its error replies, e.g. `fail(401, "Not
+   logged in")`, or with a reply that is no error, such as a redirect.
 
 ### Incremental use
 
@@ -186,17 +273,12 @@ and each further step adds only what it needs. The steps are:
      given FromRequest[Pagination] with ...
    ```
 
-3. **Custom error rendering.** The same trait overrides `fail`:
-
-   ```scala
-   object app extends keg.Api:
-     override def fail(code: Int, message: String, ctx: Context) =
-       keg.Response(ujson.Obj("error" -> message), code)
-   ```
+3. **Code around endpoints.** The same trait overrides `wrap`, e.g. to render
+   errors, as above, or to time its endpoints.
 
 4. **A context.** A trait sets its `Context`, and builds it in `wrap`. Since
    `keg.Api` fixes the context to `Unit`, the trait mixes in the standard
-   traits itself, and keeps the built-in instances and the default `fail`:
+   traits itself, and keeps the built-in instances:
 
    ```scala
    object app extends BaseApi with StandardFroms with RawReplies:
@@ -205,10 +287,14 @@ and each further step adds only what it needs. The steps are:
        next(Session.load(req))
    ```
 
+   The context is built once per request, and all the trait's instances read
+   it: work that several parameters depend on, such as loading the session, is
+   done once.
+
 5. **A custom reply.** A trait sets its `Reply`, leaves out `RawReplies`, and
-   writes `fail` and its own `ToResponse` instances. This is the only step that
-   replaces built-in instances, and it is the purpose of the step: all
-   responses go through the trait's type.
+   writes its own `ToResponse` instances. This is the only step that replaces
+   built-in instances, and it is the purpose of the step: all responses go
+   through the trait's type.
 
 The extractors (`StandardFroms`) are available at every step.
 
@@ -248,80 +334,26 @@ object api extends keg.derivation.BaseApi with keg.derivation.StandardFroms:
   type Context = db.Transaction
   type Reply = (Int, ujson.Value)
 
-  def fail(code: Int, message: String, tx: Context) =
+  def fail(code: Int, message: String): Reply =
     (code, ujson.Obj("error" -> message))
 
   def wrap(req: keg.Request, next: Context => Reply) =
-    val (code, json) = db.transaction: tx =>
-      val reply = next(tx)
-      if reply._1 >= 400 then tx.rollback()
-      reply
+    val (code, json) =
+      try
+        db.transaction: tx =>
+          val reply = next(tx)
+          if reply._1 >= 400 then tx.rollback()
+          reply
+      catch case e: keg.HttpException => fail(e.code, e.message)
     keg.Response(json, code)
+
+  given FromRequest[User] with
+    def fromRequest(req: keg.Request, tx: Context) =
+      Users.forToken(req, tx).toRight(fail(401, "Not logged in"))
 
   given [A: upickle.default.Writer]: ToResponse[A] with
     def toResponse(value: A, tx: Context) = (200, upickle.default.writeJs(value))
 ```
-
-### Errors outside of endpoints
-
-Some errors happen before an endpoint is chosen, or escape it:
-
-- requests that match no route (404) or no method (405);
-- requests rejected by the CSRF check (403);
-- errors reading the request body in the endpoint's own code (413, 400);
-- exceptions that escape `wrap` (500).
-
-These are handled by a function passed to the server, which receives the
-request and a `ServerError`:
-
-```scala
-sealed trait ServerError:
-  def code: Int
-
-object ServerError:
-  /** The server rejected the request: no route, wrong method, CSRF check,
-    * invalid body. The message is safe to show to the client. */
-  case class Rejected(code: Int, message: String) extends ServerError
-
-  /** An exception escaped the endpoint. Its message may contain sensitive
-    * information: don't include it in the response. */
-  case class Uncaught(cause: Throwable) extends ServerError:
-    def code = 500
-
-keg.Server(routes, handleError = (req: Request, error: ServerError) => ...)
-```
-
-The server chooses the code and message of a `Rejected` error, e.g. 404 for a
-path that matches no route, or 413 for a body over the size limit. A handler
-that only needs the status uses `error.code`, and matches on the error only
-to treat exceptions differently.
-
-The server doesn't log uncaught exceptions itself: `handleError` decides, e.g.
-to report them to an external service. The default `handleError` responds with
-the message of a `Rejected` error, like the default `fail`. It logs an
-`Uncaught` exception, and responds with the reason phrase of its code,
-"Internal Server Error", never with the exception's message. A custom
-`handleError` that doesn't log them hides uncaught exceptions:
-
-```scala
-keg.Server(
-  routes,
-  handleError = (req, error) =>
-    error match
-      case ServerError.Uncaught(e) => logger.error("Uncaught exception", e)
-      case _ =>
-    keg.Response(errorPage(error.code), error.code)
-)
-```
-
-Errors reading the body in a built-in `FromBody` instance become
-`Left(fail(413, ...))` or `Left(fail(400, ...))`, and are rendered by the
-trait.
-
-`@keg.error`, `Recovery` and `AbortException` are removed. The macro no longer
-throws, and the server passes `ServerError` values to `handleError` directly.
-Code that wants to abort an endpoint by throwing can define its own exception
-type and catch it in `wrap`.
 
 ### Routes
 
@@ -332,10 +364,10 @@ removed: `routes()` returns a `Seq[Endpoint]`, the server takes a
 
 ### Debug mode
 
-Error handling no longer depends on the server's debug mode: messages about the
-client's request are always shown, and exception messages never are. Debug
-mode keeps its other uses: a secret that persists across restarts when none is
-configured, and the debug interceptors, such as the reloader.
+Error handling no longer depends on the server's debug mode: the messages of
+`HttpException`s are always shown, and the messages of other exceptions never
+are. Debug mode keeps its other uses: a secret that persists across restarts
+when none is configured, and the debug interceptors, such as the reloader.
 
 ### Interceptors
 
@@ -356,15 +388,19 @@ a database cursor, must be released with `req.scope.defer` instead of in
 - A trait with a `parseContext` mixes in `RawReplies`, and replaces
   `parseContext` with `def wrap(req, next) = next(parseContext(req))`.
 - `Result.Continue(a)` becomes `Right(a)`.
-- `Result.Abort(code, message)` becomes `Left(fail(code, message, ctx))`.
+- `Result.Abort(code, message)` becomes `keg.abort(code, message)`, or a
+  `Left` with a reply of the trait.
 - `Result.Respond(response)` becomes `Left(response)` when `Reply` is
   `RawResponse`.
-- A `@keg.error` method becomes the server's `handleError`. Its handling of
-  `AbortException` moves to `fail`, or to `wrap` for exceptions thrown by user
-  code.
+- A `@keg.error` method becomes the server's `handleError`, or a `wrap` that
+  catches `HttpException` for the endpoints of one trait.
+- `AbortException` becomes `HttpException`.
+- Code catching `keg.httpd.PayloadTooLargeException` catches an
+  `HttpException` with code 413.
 - `Seq[keg.Route]` becomes `Seq[keg.Endpoint]`.
 
-Endpoints using `@keg.get` and the built-in instances are unaffected.
+Endpoints using `@keg.get`, `keg.abort` and the built-in instances are
+unaffected.
 
 ## Alternatives considered
 
@@ -378,7 +414,8 @@ not let a trait run code around its endpoints (motivation 3).
 ### One recovery per trait
 
 A per-trait `@app.error` would fix error rendering per trait (motivation 2),
-but not motivations 1 and 3. Errors would still travel as exceptions.
+but not motivations 1 and 3. `wrap` gives the same per-trait handling, with a
+`try`.
 
 ### Keep `parseContext`, add a `Reply` type only
 
@@ -388,53 +425,46 @@ and per-trait errors, but nothing runs after the endpoint. `wrap` covers both
 
 ### Keep `Result`
 
-`Result` could remain, with `Respond` holding a `Reply` and `Abort` removed
-(it is `Respond(fail(...))`). `Either` is used instead because it is standard,
-supports `for` comprehensions, and needs no path-dependent enum: a `Result`
-holding a `Reply` would have to be defined inside the trait.
+`Result` could remain, with `Respond` holding a `Reply` and `Abort` removed.
+`Either` is used instead because it is standard, supports `for`
+comprehensions, and needs no path-dependent enum: a `Result` holding a `Reply`
+would have to be defined inside the trait.
 
-### `fail` in `BaseApi`
+### Built-in instances return `Left(fail(...))`
 
-Declaring `fail` in `BaseApi` would make every trait able to render a
-rejection the same way. But only the built-in extractors call it; a trait with
-its own extractors may build its replies differently, and would have to
-implement a method it never uses.
+The built-in instances could reject with a reply, built by an overridable
+`fail(code, message, ctx): Reply` of the trait, instead of throwing. Errors
+would then never travel as exceptions. But endpoints still need to abort: an
+endpoint that finds no user halfway through would have to `return` a response,
+which needs a declared result type, wrapping its other results in a response,
+and doesn't work from inside a callback. With an exception for endpoints, a
+second mechanism for the built-in instances adds a concept, `fail`, without
+handling more cases than catching the exception in `wrap`.
 
-### Built-in `ToResponse` instances for any reply
+### No `HttpException`, only responses
 
-A trait could declare `def fromRaw(response: RawResponse): Reply`, making the
-built-in `ToResponse` instances available whatever its `Reply`. But a trait
-chooses its own `Reply` so that all its responses go through it, e.g. to apply
-a layout; built-in instances bypassing it would defeat the purpose. A bridge
-can be added later without breaking existing traits.
+Removing `keg.abort` altogether, and returning responses with a status code,
+makes errors visible in the endpoints' types. It is clumsy for quick
+applications, for the reasons above, and keg's own rejections would still need
+a way to reach `handleError`.
 
-### A `Throwable` for all errors
+### A dedicated error type for `handleError`
 
-`handleError` could receive a `Throwable` for every error, as the recovery does
-today. But a handler would have to know keg's and keg-httpd's internal
-exception types to recover the status code, which would make them public API.
-Errors that aren't exceptions, such as a path matching no route, would need an
-exception invented for them, which is the role of `AbortException` today. And a
-handler with a catch-all case would turn every rejection into a 500.
+`handleError` could receive a sealed `ServerError`, with a case for rejections
+(code and message) and one for uncaught exceptions, instead of a `Throwable`.
+It tells which messages are safe to show without a type test. But a rejection
+is exactly an `HttpException`, which users throw themselves with `keg.abort`,
+so the type would only rename it.
 
 ### Separate code, message and cause parameters
 
-`handleError(req, code, message, cause: Option[Throwable])` avoids a new type,
-but allows combinations that never occur, such as a 404 with a cause, repeats
-the exception's message, and doesn't tell which messages are safe to show.
+`handleError(req, code, message, cause: Option[Throwable])` allows
+combinations that never occur, such as a 404 with a cause, and repeats the
+exception's message.
 
 ### Error messages only in debug mode
 
-The defaults could keep hiding messages outside of debug mode, as today. But
-`fail` belongs to a trait, which has no access to the server's debug flag:
-
-- `fail` could read the flag from the environment, but then
-  `Server(debugMode = true)` and `fail` could disagree.
-- The `Request` could carry the flag, but `fail` doesn't receive the request,
-  so it would need one more parameter.
-- Debug mode could become a global setting, read only from the environment,
-  but tests and examples that set it on the server would need another way to
-  set it.
-
-Hiding the messages also doesn't protect anything: they describe the client's
-own request.
+The defaults could keep hiding the messages of `HttpException`s outside of
+debug mode, as today. But a `wrap` catching them has no access to the server's
+debug flag, and hiding the messages doesn't protect anything: they are meant
+for the client, and describe its own request.

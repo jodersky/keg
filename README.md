@@ -96,7 +96,7 @@ def echo(req: keg.Request) =
 
 // use the keg.routes() macro to collect all annotated methods into a set of
 // routes
-val routes: Seq[keg.Route] = keg.routes()
+val routes: Seq[keg.Endpoint] = keg.routes()
 
 // finally, create a server from the routes
 val server: keg.Server = keg.Server(routes)
@@ -233,7 +233,7 @@ write any error handling code in the method itself!
 $ curl "http://localhost:8080/add/3/foo" -i
 HTTP/1.1 400 Bad Request
 ...
-Parameter 'y' is invalid: Invalid integer in path
+Invalid integer in path
 ...
 ```
 
@@ -248,9 +248,9 @@ object UserId:
   given keg.FromPath[UserId] with
     def fromPath(segment: String, ctx: Unit) =
       if segment.startsWith("abc") then
-        keg.Result.Continue(UserId(segment))
+        Right(UserId(segment))
       else
-        keg.Result.Abort(400, "User ID must start with 'abc'")
+        Left(keg.Response("User ID must start with 'abc'", 400))
 // and then we can use `UserId` as a parameter type in our endpoint:
 @keg.get("/users/:id")
 def getUser(id: UserId) =
@@ -266,7 +266,7 @@ User ID: abc123
 $ curl "http://localhost:8080/users/xyz123" -i
 HTTP/1.1 400 Bad Request
 ...
-Parameter 'id' is invalid: User ID must start with 'abc'
+User ID must start with 'abc'
 ```
 
 #### Wildcard parameters
@@ -415,8 +415,17 @@ Notice how invalid input results in a 400 Bad Request response without us
 having to write any error handling code in the method itself!
 
 ```
-$ curl "http://localhost:8080/json" -d "[1, 2, 3] -i"
-Bad Request
+$ curl "http://localhost:8080/json" -d "[1, 2, 3]" -i
+HTTP/1.1 400 Bad Request
+...
+Expected JSON object
+```
+
+```
+$ curl "http://localhost:8080/json" -d "{\"name\": " -i
+HTTP/1.1 400 Bad Request
+...
+Invalid JSON: exhausted input
 ```
 
 
@@ -571,11 +580,11 @@ options:
 
 - either build a regular `keg.Response` with the desired status code and body
   and return it directly, or
-- throw a `keg.AbortException` with the desired status code and message
+- call `keg.abort` with the desired status code and message
 
-The former puts you in control of the entire response body, while the latter
-pushes error handling to a centralized error handler (which you can
-customize, see the Errors section).
+The former puts you in control of the entire response, while the latter
+stops the endpoint right away, from anywhere in its code, and leaves the
+rendering of the error to the server (see the Error handling section).
 
 ```scala
 @keg.get("/check/:x")
@@ -631,16 +640,164 @@ object app extends keg.Api:
 
   // Defined here rather than in Pagination's companion object, which we don't control
   given FromRequest[Pagination] with
-    def fromRequest(req: keg.Request, ctx: Context): keg.Result[Pagination] =
+    def fromRequest(req: keg.Request, ctx: Context): Either[Reply, Pagination] =
       val page = req.params.get("page").flatMap(_.toIntOption).getOrElse(1)
       val pageSize = req.params.get("pageSize").flatMap(_.toIntOption).getOrElse(10)
-      keg.Result.Continue(Pagination(page, pageSize))
+      Right(Pagination(page, pageSize))
 
 // Use `@app.post`, not `@keg.post`, so the macro resolves `FromRequest` inside `app`
 @app.post("/profile")
 def profile(pagination: Pagination) =
   s"Page: ${pagination.page}, Page Size: ${pagination.pageSize}\n"
+```
 
+```
+$ curl "http://localhost:8080/profile?page=2&pageSize=5" -X POST
+Page: 2, Page Size: 5
+```
+
+#### A context
+
+A config trait can also build a *context* for each request. It is computed
+once, in `wrap`, before any parameter is extracted, and passed to all the
+trait's `FromRequest`s. This is the place for work that several parameters
+depend on, such as looking up the session of a request: the parameters then
+read what they need from the context instead of each repeating the lookup.
+(`wrap` runs around each endpoint of the trait: `next` extracts the
+parameters, calls the endpoint, and converts its return value.)
+
+`keg.Api` has no context (it is `Unit`), so a trait with a context mixes in
+the standard traits itself: `StandardFroms` for the built-in parameter
+types, and `RawReplies` for the built-in return types.
+
+```scala
+case class Session(user: Option[String], lang: String)
+
+case class User(name: String)
+case class Lang(code: String)
+
+object web
+    extends keg.derivation.BaseApi
+    with keg.derivation.StandardFroms
+    with keg.derivation.RawReplies:
+  type Context = Session
+
+  // stands in for a session store, e.g. a database
+  val sessions = Map("s3cr3t" -> "alice")
+
+  // once per request
+  def wrap(req: keg.Request, next: Context => Reply) =
+    val user = req.headers.get("x-session").flatMap(sessions.get)
+    val lang = req.headers.get("accept-language").map(_.take(2)).getOrElse("en")
+    next(Session(user, lang))
+
+  // read from the context, for every parameter that needs them
+  given FromRequest[User] with
+    def fromRequest(req: keg.Request, ctx: Context): Either[Reply, User] =
+      ctx.user match
+        case Some(name) => Right(User(name))
+        case None       => Left(keg.Response("Not logged in", 401))
+
+  given FromRequest[Lang] with
+    def fromRequest(req: keg.Request, ctx: Context): Either[Reply, Lang] =
+      Right(Lang(ctx.lang))
+
+@web.get("/greeting")
+def greeting(user: User, lang: Lang) = lang.code match
+  case "fr" => s"Bonjour ${user.name} !\n"
+  case _    => s"Hello ${user.name}!\n"
+```
+
+```
+$ curl "http://localhost:8080/greeting" -H "X-Session: s3cr3t" -H "Accept-Language: fr-CH"
+Bonjour alice !
+```
+
+```
+$ curl "http://localhost:8080/greeting" -i
+HTTP/1.1 401 Unauthorized
+...
+Not logged in
+```
+
+#### A reply type
+
+So far, endpoints returned values that keg knows how to turn into a
+response, such as strings, through `ToResponse` instances. These instances
+come from `RawReplies`, and each produces a response on its own.
+
+Sometimes all responses of a part of your application should have something
+in common: a JSON API whose responses all use the same envelope, or HTML
+pages which all share the same layout. A config trait can then define its
+own *reply type*: what its endpoints produce, before `wrap` turns it into a
+response. The trait's `ToResponse` instances produce a reply, and `wrap`
+renders every reply, in one place.
+
+Here, each reply of an API is a status and a JSON payload, which `wrap` puts
+in an envelope: `{"data": ...}` for a success, and `{"error": ...}` for an
+error. The trait leaves out `RawReplies`, so its endpoints can only return
+what its own instances accept, and no response escapes the envelope.
+
+```scala
+case class ApiReply(status: Int, payload: ujson.Value)
+
+object jsonApi extends keg.derivation.BaseApi with keg.derivation.StandardFroms:
+  type Context = Unit
+  type Reply = ApiReply
+
+  // any value with a JSON writer is a successful reply
+  given [A: upickle.default.Writer]: ToResponse[A] with
+    def toResponse(value: A, ctx: Context) =
+      ApiReply(200, ujson.Obj("data" -> upickle.default.writeJs(value)))
+
+  // every reply is rendered here, errors included
+  def wrap(req: keg.Request, next: Context => Reply) =
+    val reply =
+      try next(())
+      catch case e: keg.HttpException =>
+        ApiReply(e.code, ujson.Obj("error" -> e.message))
+    keg.Response[keg.Data](reply.payload, reply.status)
+
+case class Book(title: String, author: String) derives upickle.default.Writer
+
+val books = Map(1 -> Book("Dune", "Frank Herbert"))
+
+@jsonApi.get("/books/:id")
+def book(id: Int): Book =
+  books.getOrElse(id, keg.abort(404, "No such book"))
+```
+
+```
+$ curl "http://localhost:8080/books/1"
+{"data":{"title":"Dune","author":"Frank Herbert"}}
+```
+
+```
+$ curl "http://localhost:8080/books/2" -i
+HTTP/1.1 404 Not Found
+...
+{"error":"No such book"}
+```
+
+```
+$ curl "http://localhost:8080/books/abc"
+{"error":"Invalid integer in path"}
+```
+
+Since the trait has no `ToResponse` for anything else, an endpoint returning
+something else doesn't compile. For example, a plain `keg.Response` would
+bypass the envelope, so it is rejected:
+
+```scala
+// @jsonApi.get("/books/:id/raw")
+// def rawBook(id: Int) = keg.Response("Dune by Frank Herbert")
+//
+// error: No given instance of ToResponse[keg.model.Response[java.lang.String]]
+// found for method 'rawBook'
+```
+
+
+```scala
 val routes = keg.routes()
 
 @main
@@ -651,11 +808,6 @@ def main() =
   sys.addShutdownHook:
     server.stop()
     server.awaitTermination()
-```
-
-```
-$ curl "http://localhost:8080/profile?page=2&pageSize=5" -X POST
-Page: 2, Page Size: 5
 ```
 
 
@@ -688,10 +840,10 @@ object app extends keg.Api:
   val userDb = collection.mutable.Map[String, User]("alice" -> User("Alice"))
 
   given FromRequest[User] with
-    def fromRequest(req: keg.Request, ctx: Context): keg.Result[User] =
+    def fromRequest(req: keg.Request, ctx: Context): Either[Reply, User] =
       userDb.get(req.params.get("username").getOrElse("")) match
-        case Some(user) => keg.Result.Continue(user)
-        case None       => keg.Result.Respond(keg.Response("Unauthorized\n", 401))
+        case Some(user) => Right(user)
+        case None       => Left(keg.Response("Unauthorized\n", 401))
 
 @app.post("/profile")
 def profile(user: User) =
@@ -727,10 +879,10 @@ class UserService:
 
 class App(userService: UserService) extends keg.Api:
   given FromRequest[User] with
-    def fromRequest(req: keg.Request, ctx: Context): keg.Result[User] =
+    def fromRequest(req: keg.Request, ctx: Context): Either[Reply, User] =
       userService.userDb.get(req.params.get("username").getOrElse("")) match
-        case Some(user) => keg.Result.Continue(user)
-        case None       => keg.Result.Respond(keg.Response("Unauthorized\n", 401))
+        case Some(user) => Right(user)
+        case None       => Left(keg.Response("Unauthorized\n", 401))
 
 class Routes(app: App):
 
@@ -752,82 +904,188 @@ def main2() =
 ### Error handling
 
 
-Error handling is also done with annotations. A method annotated with
-`@keg.error()` will be called whenever an exception is thrown while
-processing a request. Such as method is known as the *recovery*.
+Sooner or later, something goes wrong while handling a request: the client
+asks for a user that doesn't exist, sends a malformed parameter, or your
+code has a bug. Keg offers several ways to deal with errors, from the
+simplest to the most specific. Start with the first, and move on to the next
+ones when you need more control.
 
-A recovery may only take arguments of the following types:
-- `keg.Request`: the request that caused the error
-- `Option[keg.Endpoint]`: the endpoint that generated the error, if the error
-  originated in an endpoint
-- `Throwable`: the exception that was thrown
+#### Returning an error response
 
-By convention, `keg.AbortException` is thrown by endpoints when the error
-represents something that has a status code. The message is intended for
-debugging, and shouldn't be shown to the user.
-
-A recovery itself should not throw! Any exceptions from a recovery will
-bubble up to the HTTP transport, which may simply terminate the HTTP
-connection or produce non-overridable error messages of its own.
-
+An HTTP response carries a status code, which tells the client whether its
+request succeeded. The simplest way to report an error is to return a
+response with the appropriate code yourself:
 
 ```scala
-@keg.error()
-def errorHandler(
-  req: keg.Request,
-  ep: Option[keg.Endpoint],
-  ex: Throwable
-): keg.RawResponse =
-  // In this example we include the messages in the response. In a real app,
-  // you'd usually hide the message, or use an application-specific exception
-  // type when you actually want to include the message in the response body.
-  ex match
-    case keg.AbortException(code, message) =>
-      keg.Response(
-        s"the endpoint ${ep.map(_.path).getOrElse("none")} rejected the request: ${message}\n",
-        code
-      )
-    case _ =>
-      keg.Response(
-        s"an exception was thrown while processing the request: ${ex.getMessage}\n",
-        500
-      )
+val users = Map(1 -> "alice", 2 -> "bob")
+
+@keg.get("/users/:id")
+def user(id: Int) =
+  users.get(id) match
+    case Some(name) => keg.Response(s"Hello, $name!\n")
+    case None       => keg.Response("No such user\n", 404)
+```
+
+```
+$ curl "http://localhost:8080/users/3" -i
+HTTP/1.1 404 Not Found
+...
+No such user
+```
+
+#### Aborting
+
+Returning a response works well when the error is the only thing the
+endpoint has to decide. But often, the error turns up halfway through the
+endpoint's code, or deep down in a helper function. Instead of passing it
+back up, you can *abort* the request with `keg.abort`, from anywhere:
+
+```scala
+def findUser(id: Int): String =
+  users.getOrElse(id, keg.abort(404, "No such user"))
+
+@keg.get("/greet/:id")
+def greet(id: Int) =
+  val name = findUser(id)
+  s"Hello, $name!\n"
+```
+
+```
+$ curl "http://localhost:8080/greet/3" -i
+HTTP/1.1 404 Not Found
+...
+```
+
+`keg.abort` throws a `keg.HttpException`, which carries the status code and
+a message for the client. By default, keg answers with the message (or, if
+you leave it out, with the code's standard description, such as "Not
+Found").
+
+Keg itself reports errors the same way. For example, when a request's path
+matches no route, keg answers with a 404, and when a parameter is invalid,
+such as `abc` for the `id: Int` above, keg answers with a 400 and a message
+saying what's wrong.
+
+#### A custom error handler
+
+To change how errors look, give the server an *error handler*: a function
+that receives the request and the error, and returns the response to send.
+It handles all errors of the server, whether they come from `keg.abort`, from
+keg itself, or from a bug in your code.
+
+A bug shows up as an exception other than `keg.HttpException`. Its message
+is not meant for the client, and could reveal details about your server,
+such as file paths or database queries, so it should never be part of the
+response. Keg's default handler logs it and answers "Internal Server Error".
+
+```scala
+def handleError(req: keg.Request, error: Throwable): keg.RawResponse =
+  error match
+    // an error meant for the client
+    case e: keg.HttpException =>
+      keg.Response(s"Sorry, that didn't work: ${e.message}\n", e.code)
+
+    // a bug: log it, and keep the details to ourselves
+    case e =>
+      scribe.error(s"error handling ${req.method} ${req.path}", e)
+      keg.Response("Something went wrong on our side, sorry!\n", 500)
 
 @keg.get("/fail")
-def fail(): keg.Response[keg.Data] =
+def broken(): String =
   throw new RuntimeException("something went wrong")
+```
 
-@keg.get("/reject")
-def reject(): keg.Response[keg.Data] =
-  keg.abort(400, "request rejected by endpoint")
+```
+$ curl "http://localhost:8080/doesnotexist" -i
+HTTP/1.1 404 Not Found
+...
+Sorry, that didn't work: No route for /doesnotexist
 ```
 
 ```
 $ curl "http://localhost:8080/fail" -i
 HTTP/1.1 500 Internal Server Error
 ...
-an exception was thrown while processing the request: something went wrong
+Something went wrong on our side, sorry!
+```
+
+The error handler is passed to the server when it is created (see `main`
+below). Make sure it doesn't throw exceptions itself: there would be nothing
+left to turn them into a response, and the client would see the connection
+closed.
+
+#### Errors of a configuration trait
+
+An application often has parts that should report errors differently. For
+example, a JSON API should answer with JSON errors, while the rest of the
+site answers with HTML pages.
+
+Remember that a configuration trait (see "Configuration traits" above)
+decides how its endpoints are called. Its `wrap` method runs around each of
+them, so it can catch their errors, before they reach the server's error
+handler:
+
+```scala
+object api extends keg.Api:
+
+  // builds the error responses of this API
+  def fail(code: Int, message: String): keg.Response[keg.Data] =
+    keg.Response(ujson.Obj("error" -> message), code)
+
+  override def wrap(req: keg.Request, next: Context => Reply) =
+    try next(())
+    catch case e: keg.HttpException => fail(e.code, e.message)
+
+@api.get("/api/users/:id")
+def apiUser(id: Int) =
+  ujson.Obj("name" -> findUser(id))
 ```
 
 ```
-$ curl "http://localhost:8080/reject" -i
-HTTP/1.1 400 Bad Request
+$ curl "http://localhost:8080/api/users/3"
+{"error":"No such user"}
+```
+
+```
+$ curl "http://localhost:8080/api/users/abc"
+{"error":"Invalid integer in path"}
+```
+
+A trait's own parameter types can reject a request too. Their `fromRequest`
+returns either the parameter's value (`Right`) or the response to send
+instead (`Left`). With a helper like `fail` above, these rejections look like
+the trait's other errors:
+
+```scala
+case class ApiKey(key: String)
+
+given api.FromRequest[ApiKey] with
+  def fromRequest(req: keg.Request, ctx: api.Context) =
+    req.headers.get("x-api-key") match
+      case Some(key) => Right(ApiKey(key))
+      case None      => Left(api.fail(401, "Missing API key"))
+
+@api.get("/api/secret")
+def secret(key: ApiKey) =
+  ujson.Obj("secret" -> 42)
+```
+
+```
+$ curl "http://localhost:8080/api/secret" -i
+HTTP/1.1 401 Unauthorized
 ...
-the endpoint /reject rejected the request: request rejected by endpoint
+{"error":"Missing API key"}
 ```
 
 
-By default, a request to a non-existing endpoint will throw a 404 abort
-exception. While you *can* define a recovery which catches a 404, you could
-also have a fallback endpoint:
-nippedt:start
-nippet:end
+```scala
+val routes = keg.routes()
 
+@main
+def main() =
+  val server = keg.Server(routes, handleError = handleError)
+  server.start()
 ```
-$ curl "http://localhost:8080/doesnotexist"
-custom not found: /doesnotexist
-```
-
 
 
 ### Websockets
@@ -1472,20 +1730,23 @@ val routes = Seq(
   keg.Endpoint(
     path = "/fail",
     invoke = _ =>
-      keg.abort(418, "I'm a teapot")
+      throw RuntimeException("something went wrong")
   ),
   keg.Endpoint(
     path = "/*",
     invoke = (req) =>
       keg.Response("Custom 404 Not Found", 404)
-  ),
-  keg.Recovery(
-    invoke = (req, err, ep) =>
-      keg.Response(s"Custom error page: ${err}", 500)
   )
 )
 
-val server = keg.Server(routes)
+val server = keg.Server(
+  routes,
+  handleError = (req, error) =>
+    val code = error match
+      case e: keg.HttpException => e.code
+      case _ => 500
+    keg.Response(s"Custom error page: $code", code)
+)
 ```
 
 
@@ -1601,7 +1862,7 @@ class Bounded(in: java.io.InputStream, max: Long) extends java.io.FilterInputStr
   private var count = 0L
   private def counted(n: Int): Int =
     if n > 0 then count += n
-    if count > max then throw keg.httpd.PayloadTooLargeException(max)
+    if count > max then throw keg.HttpException(413, s"Request body exceeds $max bytes")
     n
   override def read(): Int =
     val b = super.read()
@@ -1888,9 +2149,6 @@ val server = keg.Server(keg.routes(), debugMode = true)
 
 In debug mode, keg changes the following behaviour:
 
-- Error responses include the exception message rather than a generic body.
-- Custom recovery handlers are ignored so that raw error details are always
-  surfaced.
 - A persistent session secret is used across restarts, so session and flash
   cookies remain valid while developing.
 - A live-reload script is injected into every HTML response. It connects back

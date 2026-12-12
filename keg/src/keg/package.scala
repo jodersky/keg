@@ -12,14 +12,14 @@ export keg.model.BodyOptions
 export keg.httpd.Headers
 export keg.httpd.DataRate
 export keg.model.Scope
-export keg.model.Route
 export keg.model.Endpoint
 export keg.model.EndpointMeta
-export keg.model.Recovery
 export keg.model.RawResponse
 export keg.model.Static
 export keg.model.MimeTypes
 export keg.model.Ws
+export keg.model.HttpException
+export keg.model.abort
 export keg.model.WsConnection
 
 export keg.main.Server
@@ -34,14 +34,12 @@ export default.post
 export default.put
 export default.delete
 export default.patch
-export default.error
 export default.FromPath
 export default.FromRequest
 export default.FromBody
 export default.ToResponse
 
 export keg.derivation.routes
-export keg.derivation.Result
 export keg.derivation.Api
 export keg.derivation.BodyLimits
 
@@ -50,8 +48,6 @@ export keg.forms.FormData
 // export keg.forms.FormPart
 // export keg.forms.FromForm
 
-export keg.main.AbortException
-export keg.main.abort
 
 def urlEncode(s: String): String =
   java.net.URLEncoder.encode(s, "UTF-8")

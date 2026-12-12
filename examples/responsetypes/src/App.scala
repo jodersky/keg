@@ -130,11 +130,11 @@ X-Hash: 92903040
 //
 // - either build a regular `keg.Response` with the desired status code and body
 //   and return it directly, or
-// - throw a `keg.AbortException` with the desired status code and message
+// - call `keg.abort` with the desired status code and message
 //
-// The former puts you in control of the entire response body, while the latter
-// pushes error handling to a centralized error handler (which you can
-// customize, see the Errors section).
+// The former puts you in control of the entire response, while the latter
+// stops the endpoint right away, from anywhere in its code, and leaves the
+// rendering of the error to the server (see the Error handling section).
 //snippet:start
 @keg.get("/check/:x")
 def abort(x: Int) =

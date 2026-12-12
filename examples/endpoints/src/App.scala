@@ -30,20 +30,23 @@ val routes = Seq(
   keg.Endpoint(
     path = "/fail",
     invoke = _ =>
-      keg.abort(418, "I'm a teapot")
+      throw RuntimeException("something went wrong")
   ),
   keg.Endpoint(
     path = "/*",
     invoke = (req) =>
       keg.Response("Custom 404 Not Found", 404)
-  ),
-  keg.Recovery(
-    invoke = (req, err, ep) =>
-      keg.Response(s"Custom error page: ${err}", 500)
   )
 )
 
-val server = keg.Server(routes)
+val server = keg.Server(
+  routes,
+  handleError = (req, error) =>
+    val code = error match
+      case e: keg.HttpException => e.code
+      case _ => 500
+    keg.Response(s"Custom error page: $code", code)
+)
 //snippet:end
 
 @main

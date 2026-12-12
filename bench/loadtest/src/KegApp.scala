@@ -35,7 +35,7 @@ def session(req: keg.Request) = req.session.getOrElse("user", "anonymous")
 @keg.post("/login")
 def login() = keg.Response("ok", session = Map("user" -> "alice"))
 
-val routes: Seq[keg.model.Route] =
+val routes: Seq[keg.Endpoint] =
   keg.routes() ++ Seq.tabulate(RouteCount)(i =>
     keg.Endpoint(s"/r$i/:id", invoke = req => keg.Response(s"$i ${req.pathParams("id").toInt}"))
   )

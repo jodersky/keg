@@ -73,8 +73,16 @@ $ curl "http://localhost:8080/json" -d "{\"name\": \"alice\", \"age\": 42}"
 // Notice how invalid input results in a 400 Bad Request response without us
 // having to write any error handling code in the method itself!
 /* usage snippet
-$ curl "http://localhost:8080/json" -d "[1, 2, 3] -i"
-Bad Request
+$ curl "http://localhost:8080/json" -d "[1, 2, 3]" -i
+HTTP/1.1 400 Bad Request
+...
+Expected JSON object
+*/
+/* usage snippet
+$ curl "http://localhost:8080/json" -d "{\"name\": " -i
+HTTP/1.1 400 Bad Request
+...
+Invalid JSON: exhausted input
 */
 
 /* usage snippet

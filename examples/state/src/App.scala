@@ -25,10 +25,10 @@ object app extends keg.Api:
   val userDb = collection.mutable.Map[String, User]("alice" -> User("Alice"))
 
   given FromRequest[User] with
-    def fromRequest(req: keg.Request, ctx: Context): keg.Result[User] =
+    def fromRequest(req: keg.Request, ctx: Context): Either[Reply, User] =
       userDb.get(req.params.get("username").getOrElse("")) match
-        case Some(user) => keg.Result.Continue(user)
-        case None       => keg.Result.Respond(keg.Response("Unauthorized\n", 401))
+        case Some(user) => Right(user)
+        case None       => Left(keg.Response("Unauthorized\n", 401))
 
 @app.post("/profile")
 def profile(user: User) =
@@ -61,10 +61,10 @@ class UserService:
 
 class App(userService: UserService) extends keg.Api:
   given FromRequest[User] with
-    def fromRequest(req: keg.Request, ctx: Context): keg.Result[User] =
+    def fromRequest(req: keg.Request, ctx: Context): Either[Reply, User] =
       userService.userDb.get(req.params.get("username").getOrElse("")) match
-        case Some(user) => keg.Result.Continue(user)
-        case None       => keg.Result.Respond(keg.Response("Unauthorized\n", 401))
+        case Some(user) => Right(user)
+        case None       => Left(keg.Response("Unauthorized\n", 401))
 
 class Routes(app: App):
 

@@ -115,41 +115,37 @@ class App(config: Config) extends keg.derivation.Api:
         Some(User(session.userId, session.name, session))
 
   given UserFromRequest: FromRequest[User] = (req, _) =>
-    def unauthed() =
-      keg.Result.Respond(keg.Response((), 303,
+    def unauthed(): Either[Reply, User] =
+      Left(keg.Response((), 303,
         headers = Seq("location" -> url"/?dest=${req.target}")
       ))
 
     req.cookies.get("session").flatMap(s => lookup(s)) match
-      case Some(user) => keg.Result.Continue(user)
+      case Some(user) => Right(user)
       case None => unauthed()
 
   given UserOptFromRequest: FromRequest[Option[User]] = (req, _) =>
-    keg.Result.Continue(req.cookies.get("session").flatMap(s => lookup(s)))
+    Right(req.cookies.get("session").flatMap(s => lookup(s)))
 
   given SudoModeFromRequest(using r: FromRequest[User]): FromRequest[SudoMode] = (req, ctx) =>
-    r.fromRequest(req, ctx) match
-      case keg.Result.Continue(user) =>
-        val now = java.time.Instant.now()
-        if user.sess.lastSudo.exists(s => s.plusSeconds(300).isAfter(now)) then
-          keg.Result.Continue(SudoMode(user))
-        else
-          // val url = new StringBuilder(req.path)
-          // if !req.params.isEmpty then
-          //   val flattened = req.params.items
-          //   url ++= "?"
-          //   url ++= flattened.head._1
-          //   url ++= "="
-          //   url ++= flattened.head._2
-          //   for ((key, value) <- flattened.tail) do
-          //     url ++= s"&$key=$value"
+    r.fromRequest(req, ctx).flatMap: user =>
+      val now = java.time.Instant.now()
+      if user.sess.lastSudo.exists(s => s.plusSeconds(300).isAfter(now)) then
+        Right(SudoMode(user))
+      else
+        // val url = new StringBuilder(req.path)
+        // if !req.params.isEmpty then
+        //   val flattened = req.params.items
+        //   url ++= "?"
+        //   url ++= flattened.head._1
+        //   url ++= "="
+        //   url ++= flattened.head._2
+        //   for ((key, value) <- flattened.tail) do
+        //     url ++= s"&$key=$value"
 
-          keg.Result.Respond(keg.Response((), 303,
-            headers = Seq("location" -> url"/sudo?dest=${req.target}")
-          ))
-      case keg.Result.Respond(resp) => keg.Result.Respond(resp)
-      case keg.Result.Abort(code, message) =>
-        keg.Result.Respond(keg.Response(message, code))
+        Left(keg.Response((), 303,
+          headers = Seq("location" -> url"/sudo?dest=${req.target}")
+        ))
 
 @clip.group()
 def common(config: os.Path = os.pwd / "config.yaml"): os.Path = config

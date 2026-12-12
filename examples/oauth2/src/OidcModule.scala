@@ -616,4 +616,4 @@ DISCOVERY = {
 
     keg.Response(userClaims(user, tokenEntry.scope))
 
-  val routes: Seq[keg.Route] = keg.routes()
+  val routes: Seq[keg.Endpoint] = keg.routes()

@@ -79,12 +79,12 @@ object Scope:
   enum Outcome:
 
     /** The response was sent completely. It is the response as sent, after
-      * recovery and session cookies.
+      * `handleError` and session cookies.
       */
     case Completed(response: RawResponse)
 
     /** Handling the request failed, e.g. the client went away while the
-      * response was sent, or a recovery threw.
+      * response was sent, or `handleError` threw.
       */
     case Failed(error: Throwable)
 

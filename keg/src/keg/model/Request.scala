@@ -31,8 +31,9 @@ import scala.concurrent.duration.Duration
   *   Opens the request body as a stream, with the given limits (or the
   *   server's, see [[BodyOptions]]). The body can be opened once: opening it
   *   again throws an `IllegalStateException`. Reading more than the maximum
-  *   size throws a `keg.httpd.PayloadTooLargeException` (right away if the
-  *   request declares a larger content length), which keg answers with 413.
+  *   size throws a `keg.HttpException` with code 413 (right away if the
+  *   request declares a larger content length), and a malformed body one with
+  *   code 400.
   *
   *   The body need not be read, but if you do open it you should also close
   *   it (e.g. try-with-resource) as with any stream.

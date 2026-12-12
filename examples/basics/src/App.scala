@@ -15,7 +15,7 @@ def echo(req: keg.Request) =
 
 // use the keg.routes() macro to collect all annotated methods into a set of
 // routes
-val routes: Seq[keg.Route] = keg.routes()
+val routes: Seq[keg.Endpoint] = keg.routes()
 
 // finally, create a server from the routes
 val server: keg.Server = keg.Server(routes)

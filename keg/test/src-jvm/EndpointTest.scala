@@ -202,6 +202,55 @@ object EndpointTest extends TestSuite:
         val response = requests.get(s"$baseUrl/unknown", check = false)
         assert(response.statusCode == 404)
 
+    test("handleError"):
+      val endpoints = Seq(
+        keg.Endpoint("/hello", Seq("GET"), invoke = _ => keg.Response("hello"), meta = keg.EndpointMeta()),
+        keg.Endpoint("/boom", Seq("GET"), invoke = _ => throw IllegalStateException("secret"), meta = keg.EndpointMeta())
+      )
+
+      test("default"):
+        withServer(endpoints): baseUrl =>
+          val notFound = requests.get(s"$baseUrl/unknown", check = false)
+          assert(notFound.statusCode == 404)
+          assert(notFound.text() == "No route for /unknown")
+
+          val uncaught = requests.get(s"$baseUrl/boom", check = false)
+          assert(uncaught.statusCode == 500)
+          assert(uncaught.text() == "Internal Server Error")
+
+      test("custom"):
+        val errors = collection.mutable.ListBuffer.empty[Throwable]
+        val server = keg.Server(
+          endpoints = endpoints,
+          listeners = Seq(keg.Listener.Http("::1", 0)),
+          handleError = (req, error) =>
+            errors.synchronized { errors += error }
+            val code = error match
+              case e: keg.HttpException => e.code
+              case _ => 500
+            keg.Response(s"error $code for ${req.path}", code)
+        )
+        server.start()
+        try
+          val baseUrl = s"http://[::1]:${server.serverPort()}"
+          val notFound = requests.get(s"$baseUrl/unknown", check = false)
+          assert(notFound.statusCode == 404)
+          assert(notFound.text() == "error 404 for /unknown")
+
+          val notAllowed = requests.post(s"$baseUrl/hello", check = false)
+          assert(notAllowed.statusCode == 405)
+          assert(notAllowed.text() == "error 405 for /hello")
+
+          val uncaught = requests.get(s"$baseUrl/boom", check = false)
+          assert(uncaught.statusCode == 500)
+          assert(uncaught.text() == "error 500 for /boom")
+
+          val causes = errors.synchronized(errors.toList).collect:
+            case e: IllegalStateException => e.getMessage
+          assert(causes == List("secret"))
+        finally
+          server.stop()
+
     test("custom not found"):
       val endpoints = Seq(
         keg.Endpoint(

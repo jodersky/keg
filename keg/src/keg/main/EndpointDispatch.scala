@@ -41,6 +41,10 @@ class EndpointDispatch:
                 Some(LookupResult(ok.ep, ok.paramNames.zip(result.bindings).toMap, result.remainingPathSegments))
               case None => None
 
+  /** Whether an endpoint matches the path, for any method. */
+  def matchesPath(path: collection.IndexedSeq[String]): Boolean =
+    trie.lookup(path).exists(_.value.nonEmpty)
+
 object EndpointDispatch:
   // some information such as parameter names can only
   // be known after and endpoint has been added

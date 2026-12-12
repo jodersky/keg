@@ -146,9 +146,6 @@ val server = keg.Server(keg.routes(), debugMode = true)
 
 In debug mode, keg changes the following behaviour:
 
-- Error responses include the exception message rather than a generic body.
-- Custom recovery handlers are ignored so that raw error details are always
-  surfaced.
 - A persistent session secret is used across restarts, so session and flash
   cookies remain valid while developing.
 - A live-reload script is injected into every HTML response. It connects back

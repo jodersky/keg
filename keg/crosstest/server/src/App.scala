@@ -8,7 +8,7 @@ def echo(x: Int, req: keg.Request) =
   val z = req.text()
   s"Echo (param = $x, q = $y, body = $z)"
 
-val endpoints: Seq[keg.Route] = keg.routes()
+val endpoints: Seq[keg.Endpoint] = keg.routes()
 
 @main
 def run() =

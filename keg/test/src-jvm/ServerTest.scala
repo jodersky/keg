@@ -57,7 +57,7 @@ object ServerTest extends TestSuite:
       server.start()
       try
         val response = requests.post(s"http://[::1]:8081/hello", check = false)
-        assert(response.statusCode == 404)
+        assert(response.statusCode == 405)
       finally
         server.stop()
 

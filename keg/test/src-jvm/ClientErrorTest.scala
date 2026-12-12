@@ -5,22 +5,22 @@ import java.net.Socket
 import java.nio.charset.StandardCharsets
 
 /** Errors raised by the server while a handler reads the request: the
-  * client's fault, answered through keg's recovery like an abort.
+  * client's fault, answered through keg's `handleError` as `HttpException`s.
   */
 object ClientErrorTest extends TestSuite:
 
   // tells keg's answers apart from httpd's
-  val recovery = keg.Recovery: (_, err, _) =>
-    err match
-      case keg.main.AbortException(code, _) => keg.Response(s"recovered $code", code)
-      case _ => keg.Response("recovered 500", 500)
+  def renderError(req: keg.Request, error: Throwable): keg.RawResponse = error match
+    case e: keg.HttpException => keg.Response(s"rejected ${e.code}", e.code)
+    case _ => keg.Response("uncaught", 500)
 
   def withServer(
       invoke: keg.Request => keg.RawResponse,
       config: keg.httpd.ServerConfig = keg.httpd.ServerConfig()
   )(f: Int => Unit): Unit =
     val server = keg.Server(
-      endpoints = Seq(keg.Endpoint("/", Seq("POST"), invoke = invoke), recovery),
+      endpoints = Seq(keg.Endpoint("/", Seq("POST"), invoke = invoke)),
+      handleError = renderError,
       listeners = Seq(keg.Listener.Http("::1", 0)),
       config = config
     )
@@ -56,13 +56,13 @@ object ClientErrorTest extends TestSuite:
       withServer(readBody): port =>
         val (status, body) = exchange(port, "POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 20\r\n\r\n")
         assert(status == "HTTP/1.1 413 Content Too Large")
-        assert(body == "recovered 413")
+        assert(body == "rejected 413")
 
     test("the server's default limit is configurable"):
       withServer(req => keg.Response(req.text()), keg.httpd.ServerConfig(maxBodySize = 5)): port =>
         val (status, body) = exchange(port, "POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 6\r\n\r\n")
         assert(status == "HTTP/1.1 413 Content Too Large")
-        assert(body == "recovered 413")
+        assert(body == "rejected 413")
         val (ok, echoed) = exchange(port, "POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 5\r\n\r\nhello")
         assert(ok == "HTTP/1.1 200 OK")
         assert(echoed == "hello")
@@ -71,11 +71,11 @@ object ClientErrorTest extends TestSuite:
       withServer(readBody): port =>
         val (status, body) = exchange(port, "POST / HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\nzz\r\n")
         assert(status == "HTTP/1.1 400 Bad Request")
-        assert(body == "recovered 400")
+        assert(body == "rejected 400")
 
     test("the handler's own timeout: 500"):
       // e.g. a call to another service: not the client's fault
       withServer(_ => throw java.net.SocketTimeoutException("upstream")): port =>
         val (status, body) = exchange(port, "POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 0\r\n\r\n")
         assert(status == "HTTP/1.1 500 Internal Server Error")
-        assert(body == "recovered 500")
+        assert(body == "uncaught")

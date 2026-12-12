@@ -89,7 +89,11 @@ object HttpdTest extends TestSuite:
       assert(body == "hello")
 
     test("body options reach the server"):
-      withServer(req => Response[Data](req.text(BodyOptions(maxSize = 3)))): port =>
+      // the body throws an HttpException, which the server would render
+      val handler = (req: Request) =>
+        try Response[Data](req.text(BodyOptions(maxSize = 3)))
+        catch case e: keg.HttpException => Response[Data](e.message, e.code)
+      withServer(handler): port =>
         val res = send(port, "/", _.POST(HttpRequest.BodyPublishers.ofString("hello")))
         assert(res.statusCode == 413)
 

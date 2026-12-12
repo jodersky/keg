@@ -106,7 +106,7 @@ class Bounded(in: java.io.InputStream, max: Long) extends java.io.FilterInputStr
   private var count = 0L
   private def counted(n: Int): Int =
     if n > 0 then count += n
-    if count > max then throw keg.httpd.PayloadTooLargeException(max)
+    if count > max then throw keg.HttpException(413, s"Request body exceeds $max bytes")
     n
   override def read(): Int =
     val b = super.read()

@@ -205,4 +205,4 @@ class UiModule(app: App, config: Config, db: simplesql.DataSource, userInfoRepo:
           flash = Map("error" -> "Incorrect password.")
         )
 
-  val routes: Seq[keg.Route] = keg.routes()
+  val routes: Seq[keg.Endpoint] = keg.routes()

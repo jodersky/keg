@@ -8,7 +8,11 @@ import keg.model.RawResponse
 def routesImpl()(using q: Quotes) =
   import q.reflect.*
 
-  val container = This(Symbol.spliceOwner.owner.owner)
+  // the class (or object) in which `routes()` is called, whose annotated
+  // methods are collected
+  var owner = Symbol.spliceOwner
+  while !owner.isClassDef do owner = owner.owner
+  val container = This(owner)
 
   val eps = for
     m <- container.symbol.declaredMethods
@@ -17,18 +21,7 @@ def routesImpl()(using q: Quotes) =
   yield
     endpointImpl(m, annot)
 
-  val recs = for
-    m <- container.symbol.declaredMethods
-    annot <- m.annotations
-    if annot.tpe <:< TypeRepr.of[keg.derivation.BaseApi#error]
-  yield
-    recoveryImpl(m, annot)
-
-  '{
-    val e: Seq[keg.model.Route] = ${Expr.ofSeq(eps)}
-    val r: Seq[keg.model.Route] = ${Expr.ofSeq(recs)}
-    e ++ r
-  }
+  Expr.ofSeq(eps)
 
 /** Generate an endpoint for the given method.
   *
@@ -42,29 +35,23 @@ def routesImpl()(using q: Quotes) =
   * then the generated invoke function will be equivalent to:
   * ```scala
   * (request: keg.model.Request) =>
-  *   var org: String = ""
-  *   var id: Int = 0
-  *   var user: User = null
+  *   app.wrap(request, (ctx: app.Context) =>
+  *     var org: String = ""
+  *     var id: Int = 0
+  *     var user: User = null
   *
-  *   var continue = true
+  *     summon[app.FromPath[String]].fromPath(request.pathParams("org"), ctx) match
+  *       case Right(value) => org = value
+  *       case Left(reply) => return reply
+  *     summon[app.FromPath[Int]].fromPath(request.pathParams("id"), ctx) match
+  *       case Right(value) => id = value
+  *       case Left(reply) => return reply
+  *     summon[app.FromRequest[User]].fromRequest(request, ctx) match
+  *       case Right(value) => user = value
+  *       case Left(reply) => return reply
   *
-  *   summon[app.FromRequest[String]].fromPath(request.pathSegment("org")) match
-  *     case Result.Continue(value) =>
-  *       org = value
-  *     case Result.Respond(response) =>
-  *       return response
-  *   summon[app.FromRequest[Int]].fromPath(request.pathSegment("id")) match
-  *     case Result.Continue(value) =>
-  *       id = value
-  *     case Result.Respond(response) =>
-  *       return response
-  *   summon[app.FromRequest[User]].fromRequest(request) match
-  *     case Result.Continue(value) =>
-  *       user = value
-  *     case Result.Respond(response) =>
-  *       return response
-  *
-  *   getUser(org, id, user)
+  *     summon[app.ToResponse[keg.model.Response]].toResponse(getUser(org, id, user), ctx)
+  *   )
   * ```
   *
   * A parameter extracted by a `FromBody` (a `FromRequest` that reads the
@@ -101,6 +88,9 @@ def endpointImpl(using qctx: Quotes)(
     "ToResponse"
   ).tpe.appliedTo(mt)
 
+  val contextTpe = TypeSelect(prefix, "Context").tpe
+  val replyTpe = TypeSelect(prefix, "Reply").tpe
+
   val toResponse = Implicits.search(toResponseTpe) match
     case success: ImplicitSearchSuccess =>
       success.tree//.asExprOf[keg.derivation.BaseApi#ToResponse[?]]
@@ -113,7 +103,7 @@ def endpointImpl(using qctx: Quotes)(
   def paramChecks(
     owner: Symbol,
     prefix: Ref,
-    ctx: Ref,
+    ctx: Term,
     valss: List[List[Symbol]],
     req: Expr[keg.model.Request]
   ) =
@@ -122,8 +112,8 @@ def endpointImpl(using qctx: Quotes)(
     for (params, vals) <- method.paramSymss.zip(valss) yield
       for (param, v) <- params.zip(vals) yield
         val paramType = v.termRef.widenTermRefByName
-        paramType.asType match
-          case '[t] =>
+        ((paramType.asType, replyTpe.asType): @unchecked) match
+          case ('[t], '[r]) =>
             if dynamicSegments.contains(param.name) then
               val fromPathType = TypeSelect(
                 prefix,
@@ -143,14 +133,12 @@ def endpointImpl(using qctx: Quotes)(
                           'str.asTerm,
                           ctx
                         )
-                      ).asExprOf[Result[t]]
+                      ).asExprOf[Either[r, t]]
                     } match
-                      case Result.Continue(value) =>
+                      case Right(value) =>
                         ${Assign(Ref(v), 'value.asTerm).asExpr}
-                      case Result.Abort(code, message) =>
-                        throw keg.main.AbortException(code, "Parameter '" + ${Expr(param.name)} + "' is invalid: " + message)
-                      case Result.Respond(response) =>
-                        ${Return('{response}.asTerm, owner).asExpr}
+                      case Left(reply) =>
+                        ${Return('{reply}.asTerm, owner).asExpr}
                   }.asTerm -> None
 
                 case failure: ImplicitSearchFailure =>
@@ -183,14 +171,12 @@ def endpointImpl(using qctx: Quotes)(
                           req.asTerm,
                           ctx
                         )
-                      ).asExprOf[Result[t]]
+                      ).asExprOf[Either[r, t]]
                     } match
-                      case Result.Continue(value) =>
+                      case Right(value) =>
                         ${Assign(Ref(v), 'value.asTerm).asExpr}
-                      case Result.Abort(code, message) =>
-                        throw keg.main.AbortException(code, "Parameter '" + ${Expr(param.name)} + "' is invalid: " + message)
-                      case Result.Respond(response) =>
-                        ${Return('{response}.asTerm, owner).asExpr}
+                      case Left(reply) =>
+                        ${Return('{reply}.asTerm, owner).asExpr}
                   }.asTerm -> Option.when(readsBody)(param.name)
                 case failure: ImplicitSearchFailure =>
                   report.errorAndAbort(
@@ -198,93 +184,73 @@ def endpointImpl(using qctx: Quotes)(
                     param.pos.get
                   )
 
-  val invokeFunc = Lambda(
-    Symbol.spliceOwner,
-    MethodType(
-      List("request")
-    )(
-      _ => List(TypeRepr.of[keg.model.Request]),
-      _ => TypeRepr.of[keg.model.RawResponse]
-    ), {
-      case (sym, List(req)) =>
-
-        val ctxSym = Symbol.newVal(
+  // the body of the function passed to `wrap`: extract the parameters, call
+  // the method, convert its return value
+  def nextBody(sym: Symbol, ctx: Term, req: Term): Term =
+    val valSymss = for paramss <- method.paramSymss yield
+      for param <- paramss yield
+        Symbol.newVal(
           parent = sym,
-          name = "ctx",
-          tpe = TypeSelect(
-            prefix,
-            "Context"
-          ).tpe,
-          flags = Flags.EmptyFlags,
+          name = param.name + "$value",
+          tpe = param.termRef.widenTermRefByName,
+          flags = Flags.Mutable,
           privateWithin = Symbol.noSymbol
         )
 
-        val ctxDef = ValDef(ctxSym, Some('{
-          ${prefix.asExprOf[keg.derivation.BaseApi]}.parseContext(${req.asExprOf[keg.model.Request]})
-        }.asTerm))
+    val valDefss = for (paramss, valss) <- method.paramSymss.zip(valSymss) yield
+      for (param, v) <- paramss.zip(valss) yield
+        val rhs = param.termRef.widenTermRefByName match
+          case t if t =:= TypeRepr.of[Byte] => Literal(ByteConstant(0))
+          case t if t =:= TypeRepr.of[Short] => Literal(ShortConstant(0))
+          case t if t =:= TypeRepr.of[Int] => Literal(IntConstant(0))
+          case t if t =:= TypeRepr.of[Long] => Literal(LongConstant(0L))
+          case t if t =:= TypeRepr.of[Char] => Literal(CharConstant('\u0000'))
+          case t if t =:= TypeRepr.of[Boolean] => Literal(BooleanConstant(false))
+          case t if t =:= TypeRepr.of[Float] => Literal(FloatConstant(0.0f))
+          case t if t =:= TypeRepr.of[Double] => Literal(DoubleConstant(0.0))
+          case t => Literal(NullConstant())
+        ValDef(v, Some(rhs))
 
-        val valSymss = for paramss <- method.paramSymss yield
-          for param <- paramss yield
-            Symbol.newVal(
-              parent = sym,
-              name = param.name + "$value",
-              tpe = param.termRef.widenTermRefByName,
-              flags = Flags.Mutable,
-              privateWithin = Symbol.noSymbol
-            )
+    val base: Term = Ref(method)
+    val argss = for vals <- valSymss yield
+      for v <- vals yield Ref(v)
+    val application = argss.foldLeft(base)((lhs, args) => Apply(lhs, args))
 
-        val valDefss = for (paramss, valss) <- method.paramSymss.zip(valSymss) yield
-          for (param, v) <- paramss.zip(valss) yield
-            val rhs = param.termRef.widenTermRefByName match
-              case t if t =:= TypeRepr.of[Byte] => Literal(ByteConstant(0))
-              case t if t =:= TypeRepr.of[Short] => Literal(ShortConstant(0))
-              case t if t =:= TypeRepr.of[Int] => Literal(IntConstant(0))
-              case t if t =:= TypeRepr.of[Long] => Literal(LongConstant(0L))
-              case t if t =:= TypeRepr.of[Char] => Literal(CharConstant('\u0000'))
-              case t if t =:= TypeRepr.of[Boolean] => Literal(BooleanConstant(false))
-              case t if t =:= TypeRepr.of[Float] => Literal(FloatConstant(0.0f))
-              case t if t =:= TypeRepr.of[Double] => Literal(DoubleConstant(0.0))
-              case t => Literal(NullConstant())
-            ValDef(v, Some(rhs))
+    val conversion = Apply(
+      Select.unique(toResponse, "toResponse"),
+      List(application, ctx)
+    )
 
-        val base: Term = Ref(method)
-        val argss = for vals <- valSymss yield
-          for v <- vals yield Ref(v)
-        val application = argss.foldLeft(base)((lhs, args) => Apply(lhs, args))
+    // Parameters are extracted in order, except the one reading the body
+    // (a FromBody): it comes last, so that the others can reject the
+    // request before the body is received.
+    val checks = paramChecks(sym, prefix, ctx, valSymss, req.asExprOf[keg.model.Request]).flatten
+    val bodyParams = checks.flatMap(_._2)
+    if bodyParams.length > 1 then
+      val names = bodyParams.map(n => s"'$n'")
+      report.errorAndAbort(
+        s"Only one parameter can read the request body, but ${names.init.mkString(", ")} and ${names.last} do",
+        method.pos.get
+      )
+    val ordered = checks.filter(_._2.isEmpty).map(_._1) ++ checks.filter(_._2.nonEmpty).map(_._1)
 
-        val conversion = Apply(
-          Select.unique(toResponse, "toResponse"),
-          List(
-            application,
-            Ref(ctxSym)
-          )
+    Block(valDefss.flatten ++ ordered, conversion)
+
+  val invokeFunc = Lambda(
+    Symbol.spliceOwner,
+    MethodType(List("request"))(
+      _ => List(TypeRepr.of[keg.model.Request]),
+      _ => TypeRepr.of[keg.model.RawResponse]
+    ), {
+      case (sym, List(req: Term)) =>
+        val next = Lambda(
+          sym,
+          MethodType(List("ctx"))(_ => List(contextTpe), _ => replyTpe), {
+            case (nextSym, List(ctx: Term)) => nextBody(nextSym.asInstanceOf[Symbol], ctx, req)
+            case _ => ???
+          }
         )
-
-        // val conversion = '{
-        //   // TODO: this cast is a bit sad, but I don't see a way to convince the compiler that the types line up here
-        //   EndpointResult.Success(
-        //     ${toResponse}.asInstanceOf[BaseApi#ToResponse[Any]].toResponse(${application.asExpr}, ${Ref(ctxSym).asExpr}.asInstanceOf[Nothing])
-        //   )
-        // }.asTerm
-
-        // Parameters are extracted in order, except the one reading the body
-        // (a FromBody): it comes last, so that the others can reject the
-        // request before the body is received.
-        val checks = paramChecks(sym, prefix, Ref(ctxSym), valSymss, req.asExprOf[keg.model.Request]).flatten
-        val bodyParams = checks.flatMap(_._2)
-        if bodyParams.length > 1 then
-          val names = bodyParams.map(n => s"'$n'")
-          report.errorAndAbort(
-            s"Only one parameter can read the request body, but ${names.init.mkString(", ")} and ${names.last} do",
-            method.pos.get
-          )
-        val ordered = checks.filter(_._2.isEmpty).map(_._1) ++ checks.filter(_._2.nonEmpty).map(_._1)
-
-        val block = Block(
-          List(ctxDef) ++ valDefss.flatten ++ ordered,
-          conversion.asExprOf[keg.model.RawResponse].asTerm
-        )
-        block
+        Apply(Select.unique(prefix, "wrap"), List(req, next))
       case _ => ???
     }
   ).asExprOf[keg.model.Request => keg.model.RawResponse]
@@ -301,59 +267,4 @@ def endpointImpl(using qctx: Quotes)(
         function = ${Expr(method.fullName)}
       )
     )
-  }
-
-def recoveryImpl(using qctx: Quotes)(
-  method: qctx.reflect.Symbol,
-  annot: qctx.reflect.Term,
-): Expr[keg.model.Recovery] =
-  import qctx.reflect.*
-
-  val rt = method.termRef.widenTermRefByName.asInstanceOf[MethodType].resType.widenTermRefByName
-  if !(rt <:< TypeRepr.of[keg.model.RawResponse]) then
-    report.errorAndAbort(
-      s"Recovery method must return RawResponse, but found ${rt.show}",
-      method.pos.get
-    )
-
-  val invokeFunc = Lambda(
-    Symbol.spliceOwner,
-    MethodType(
-      List("req", "err", "ep")
-    )(
-      _ => List(
-        TypeRepr.of[keg.model.Request],
-        TypeRepr.of[Throwable],
-        TypeRepr.of[Option[keg.model.Endpoint]]
-      ),
-      _ => TypeRepr.of[keg.model.RawResponse]
-    ), {
-      case (sym, List(req, ex, ep)) =>
-        val argss = for params <- method.paramSymss yield
-          for param <- params yield
-            val tpe = param.termRef.widenTermRefByName
-            if tpe =:= TypeRepr.of[keg.Request] then
-              Ref(req.symbol)
-            else if tpe =:= TypeRepr.of[Option[keg.model.Endpoint]] then
-              Ref(ep.symbol)
-            else if tpe =:= TypeRepr.of[Throwable] then
-              Ref(ex.symbol)
-            else
-              report.errorAndAbort(
-                s"Invalid parameter type for recovery method: ${tpe.show}. Expected Request, Endpoint, or EndpointResult.Failure.",
-                param.pos.get
-              )
-
-        val base: Term = Ref(method)
-        val application = argss.foldLeft(base)((lhs, args) => Apply(lhs, args))
-        application
-      case _ => ???
-    }
-  )
-
-
-  '{
-      keg.model.Recovery(
-        invoke = ${invokeFunc.asExprOf[(keg.model.Request, Throwable, Option[keg.model.Endpoint]) => keg.model.RawResponse]}
-      )
   }

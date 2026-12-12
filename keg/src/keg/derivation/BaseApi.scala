@@ -5,42 +5,53 @@ import keg.model.Request
 trait BaseApi:
 
   /** A type representing a "shared" context between all `FromRequest`s.
-    * Essentially, this type will be instantiated once per request, and will
-    * then be passed to any `FromRequest` instances.
+    * Essentially, this type will be instantiated once per request, by `wrap`,
+    * and will then be passed to any `FromRequest` instances.
     *
     * The context type is intended to be used to store data accessed by all
     * endpoints, specifically data which is expensive to compute and likely
     * accessed by many `FromRequest`s per endpoint. Example: user authentication
-    * information.
+    * information, or a database transaction.
     *
     * On a logical level, the context type sits between interceptors and
     * individual `FromRequest`.
     */
   type Context
 
-  /** Create a context from a request.
-    *
-    * This method is called by the endpoint macro, and is intended to be
-    * implemented by the user.
+  /** What the endpoints of this config trait produce, before `wrap` renders it
+    * into a response. `ToResponse` instances convert an endpoint's return
+    * value to a `Reply`, and `FromRequest` instances return one to reject a
+    * request.
     */
-  def parseContext(request: Request): Context
+  type Reply
+
+  /** Run an endpoint: build its context, call `next`, render its reply.
+    *
+    * `next` extracts the endpoint's parameters, calls the endpoint and
+    * converts its return value. `wrap` can do anything around it: open a
+    * transaction, catch exceptions, add headers, measure time.
+    *
+    * `wrap` returns before the response body is written: anything the body
+    * needs while it is written must be released with `req.scope.defer`.
+    */
+  def wrap(req: Request, next: Context => Reply): keg.model.RawResponse
 
   /** Type class for extracting values from a path segment. */
   trait FromPath[+A]:
-    def fromPath(path: String, ctx: Context): Result[A]
+    def fromPath(path: String, ctx: Context): Either[Reply, A]
 
   /** Type class for extracting values from a request.
     *
-    * The implementation can either return a value of type A, or an early
-    * response. For example, you can use this to validate input or return a 400
-    * response, or perform authentication and redirect if the user is not logged
-    * in.
+    * The implementation can either return a value of type A, or a reply which
+    * rejects the request. For example, you can use this to validate input or
+    * return a 400 response, or perform authentication and redirect if the
+    * user is not logged in.
     *
     * A `FromRequest` instance is invoked for every parameter of an `@route`
-    * annotated method, in the order of the parameters. The `Context` returned
-    * by `parseContext` is passed to each `FromRequest`, so it can be used to
-    * share data between `FromRequest`s without needing to re-parse the same
-    * data multiple times.
+    * annotated method, in the order of the parameters. The `Context` built by
+    * `wrap` is passed to each `FromRequest`, so it can be used to share data
+    * between `FromRequest`s without needing to re-parse the same data
+    * multiple times.
     *
     * A `FromRequest` extracts a value from the request's metadata (e.g.,
     * headers, query parameters, path, cookies, uri, etc.). An instance that
@@ -48,15 +59,10 @@ trait BaseApi:
     */
   trait FromRequest[+A]:
 
-    /** Extract a value of type `A` from the request.
-      *
-      * Note: generic FromRequests (such as those found in code keg code),
-      * should never return a `Respond` result, since that would not allow end
-      * users to customize the rendering of error responses. Instead, they
-      * should return an `Abort`. `Respond` is only intended to be used in user
-      * code.
+    /** Extract a value of type `A` from the request, or reject the request
+      * with a reply.
       */
-    def fromRequest(req: Request, ctx: Context): Result[A]
+    def fromRequest(req: Request, ctx: Context): Either[Reply, A]
 
   /** A `FromRequest` that reads the request's body.
     *
@@ -72,9 +78,9 @@ trait BaseApi:
     */
   trait FromBody[+A] extends FromRequest[A]
 
-  /** Type class for converting values to a response. */
+  /** Type class for converting the return value of an endpoint to a reply. */
   trait ToResponse[-A]:
-    def toResponse(value: A, ctx: Context): keg.model.RawResponse
+    def toResponse(value: A, ctx: Context): Reply
 
   /** An annotation for marking endpoint methods.
     *
@@ -94,5 +100,3 @@ trait BaseApi:
   class put(path: String) extends request(path, Seq("PUT"))
   class delete(path: String) extends request(path, Seq("DELETE"))
   class patch(path: String) extends request(path, Seq("PATCH"))
-
-  class error() extends scala.annotation.StaticAnnotation
