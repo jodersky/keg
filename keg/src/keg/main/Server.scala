@@ -20,10 +20,10 @@ import java.util.concurrent.TimeoutException
   *   thrown by `keg.abort`, by the built-in parameter instances, or by the
   *   request body (413), as well as any other exception, a bug. The server's
   *   own rejections are `HttpException`s too: a request that matches no route
-  *   (404) or no method (405), or fails the CSRF check (403). The server
-  *   doesn't log exceptions itself: `handleError` decides. The default,
-  *   `Server.defaultHandleError`, logs them. Exceptions for a client that is
-  *   gone or too slow never reach it.
+  *   (404) or no method (405), or fails the CSRF or websocket origin check
+  *   (403). The server doesn't log exceptions itself: `handleError` decides.
+  *   The default, `Server.defaultHandleError`, logs them. Exceptions for a
+  *   client that is gone or too slow never reach it.
   * @param port
   *   The port to listen on.
   * @param host
@@ -88,14 +88,14 @@ case class Server(
   private def invoke(ep: Endpoint, req: Request): RawResponse =
     if !WebAppUtil.checkCsrf(req.method, req.headers, csrfAllowedOrigins) then
       reject(req, 403, "CSRF validation failed")
+    // Websocket handshakes are GET requests, which checkCsrf allows. httpd
+    // upgrades only requests with a sec-websocket-version header, over any
+    // version of HTTP: any other request can't open a websocket.
+    else if req.headers.get("sec-websocket-version").isDefined &&
+        !WebAppUtil.checkWebsocketOrigin(req.headers, csrfAllowedOrigins) then
+      reject(req, 403, "Cross-origin websocket handshake rejected")
     else
-      try
-        ep.invoke(req) match
-          // Checked here rather than in checkCsrf, so that only requests that are
-          // actually upgraded pay for it. The websocket handler has not run yet.
-          case _: WsResponse if !WebAppUtil.checkWebsocketOrigin(req.headers, csrfAllowedOrigins) =>
-            reject(req, 403, "Cross-origin websocket handshake rejected")
-          case response => response
+      try ep.invoke(req)
       catch
         // the client is gone, or too slow: nothing to answer. httpd handles
         // them (and doesn't log them as errors).

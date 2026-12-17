@@ -87,7 +87,7 @@ object WebAppUtil:
     * Origin is in `allowedOrigins`, or if it matches the Host header. This is
     * the default rule of Go's gorilla/websocket, plus the allowed list.
     *
-    * Only call this for requests that are actually upgraded.
+    * Only call this for requests to open a websocket.
     */
   def checkWebsocketOrigin(
       headers: keg.httpd.Headers,
