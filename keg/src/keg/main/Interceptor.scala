@@ -51,12 +51,15 @@ trait Interceptor:
 
 object Interceptor:
 
+  /** Compose interceptors into one function. The first interceptor is the
+    * outermost: it runs first on the way in, and last on the way out.
+    */
   def compose(
     interceptors: Seq[Interceptor]
   ): (Request, Endpoint, Request => RawResponse) => RawResponse =
     var fn: (Request, Endpoint, Request => RawResponse) => RawResponse = (req, _, invoke) => invoke(req)
 
-    for interceptor <- interceptors do
+    for interceptor <- interceptors.reverse do
       val previousFn = fn
       fn = (request: Request, endpoint: Endpoint, invoke: Request => RawResponse) =>
         interceptor.intercept(request, endpoint, (req: Request) => previousFn(req, endpoint, invoke))
