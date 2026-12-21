@@ -204,8 +204,6 @@ case class Server(
       scribe.debug("Active interceptors: " + activeInterceptors.map(_.toString()).mkString("\n- ", "\n- ", ""))
     else
       scribe.debug("No interceptors active")
-    for interceptor <- activeInterceptors do
-      interceptor.onStartup(this.routes)
 
     scribe.debug(s"Starting Keg server")
     server.start()

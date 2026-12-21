@@ -43,15 +43,19 @@ object TimingInterceptor:
   private def requestLabel(request: Request) =
     if request.isWebsocket then "WEBSOCKET" else methodLabel(request.method)
 
-class TimingInterceptor(server: String = "main") extends Interceptor:
+/** Measures how long requests take, in the histogram
+  * `http_request_duration_seconds`.
+  *
+  * @param server the `server` label of the measurements: give each server, or
+  *   each set of routes, its own, since the histogram is shared
+  * @param initialRoutes routes to add to the histogram right away, so that it
+  *   has them before they are first requested (e.g. the server's routes)
+  */
+class TimingInterceptor(server: String = "main", initialRoutes: Seq[Route] = Seq.empty) extends Interceptor:
   import TimingInterceptor.*
 
-  // pre-populate the histogram with all routes, so that we have metrics for
-  // them even if they haven't been hit yet
-  override def onStartup(routes: Seq[Route]): Unit =
-    for route <- routes do
-      for accept <- route.accepts; label <- routeLabel(accept) do
-        histogram(label, route.path, "200", route.meta.function, server)
+  for route <- initialRoutes; accept <- route.accepts; label <- routeLabel(accept) do
+    histogram(label, route.path, "200", route.meta.function, server)
 
   def intercept(request: Request, route: Route, next: Request => RawResponse): RawResponse =
     val t0 = System.nanoTime()

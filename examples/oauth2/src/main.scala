@@ -279,7 +279,7 @@ def serve(
     listeners = Seq(listener),
     secrets = config.server.secrets,
     interceptors = Seq(
-      keg.contrib.TimingInterceptor(),
+      keg.contrib.TimingInterceptor(initialRoutes = routes),
     )
   )
 

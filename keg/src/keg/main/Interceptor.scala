@@ -46,9 +46,6 @@ trait Interceptor:
   /** Additional routes defined by this interceptor. */
   def routes: Seq[Route] = Seq.empty
 
-  /** Hook called when the server starts up. */
-  def onStartup(routes: Seq[Route]): Unit = ()
-
 object Interceptor:
 
   /** Compose interceptors into one function. The first interceptor is the
