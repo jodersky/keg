@@ -49,7 +49,7 @@ def handle(request: String): String =
     catch case NonFatal(e) => ujson.Obj("id" -> id, "error" -> e.getMessage)
   ujson.write(response)
 
-@keg.get("/rpc")
+@keg.websocket("/rpc")
 def rpc(): keg.WsResponse = keg.WsResponse: ws =>
   val executor = Executors.newVirtualThreadPerTaskExecutor()
   val slots = Semaphore(16)

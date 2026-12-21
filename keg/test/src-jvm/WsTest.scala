@@ -14,7 +14,7 @@ object WsTest extends TestSuite:
       endpoints = Seq(
         keg.Endpoint(
           "/ws",
-          Seq("GET"),
+          Seq(keg.Accept.Websocket),
           invoke = (req: keg.Request) => keg.WsResponse(handler, settings),
           keg.EndpointMeta()
         )

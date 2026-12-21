@@ -9,13 +9,13 @@ object TlsTest extends TestSuite:
   )(fn: String => Unit): Unit =
     val endpoints = Seq(
       keg.Endpoint(
-        "/hello", Seq("GET"),
+        "/hello", Seq(keg.Accept.Method("GET")),
         invoke = req =>
           val name = req.clientCertificate.map(_.subject).getOrElse("world")
           keg.Response(s"Hello, ${name}!")
       ),
       keg.Endpoint(
-        "/altnames", Seq("GET"),
+        "/altnames", Seq(keg.Accept.Method("GET")),
         invoke = req =>
           val altNames = req.clientCertificate
             .map(_.altNames.map((t, v) => s"$t:$v").mkString(","))

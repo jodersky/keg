@@ -17,7 +17,7 @@ package app
 // Full source and tests: [examples/wsprogress](examples/wsprogress)
 
 //snippet:start
-@keg.get("/jobs/:steps")
+@keg.websocket("/jobs/:steps")
 def job(steps: Int): keg.RawResponse =
   if steps < 1 || steps > 100 then
     keg.Response("steps must be between 1 and 100\n", status = 400)

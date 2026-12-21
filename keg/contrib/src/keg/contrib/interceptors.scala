@@ -1,7 +1,7 @@
 package keg.contrib
 
 import keg.main.Interceptor
-import keg.model.{Endpoint, Request, Response, RawResponse, WsResponse}
+import keg.model.{Accept, Endpoint, Request, Response, RawResponse, WsResponse}
 import java.io.OutputStream
 
 class LoggingInterceptor extends Interceptor:
@@ -34,6 +34,15 @@ object TimingInterceptor:
   )
   private def methodLabel(m: String) = if KnownMethods.contains(m) then m else "_OTHER"
 
+  // Websocket handshakes are labelled WEBSOCKET. An endpoint that accepts
+  // any method has no label of its own: its requests are labelled by method.
+  private def endpointLabel(accept: Accept): Option[String] = accept match
+    case Accept.Method(m) => Some(methodLabel(m))
+    case Accept.Websocket => Some("WEBSOCKET")
+    case Accept.AnyMethod => None
+  private def requestLabel(request: Request) =
+    if request.isWebsocket then "WEBSOCKET" else methodLabel(request.method)
+
 class TimingInterceptor(server: String = "main") extends Interceptor:
   import TimingInterceptor.*
 
@@ -41,8 +50,8 @@ class TimingInterceptor(server: String = "main") extends Interceptor:
   // them even if they haven't been hit yet
   override def onStartup(endpoints: Seq[Endpoint]): Unit =
     for ep <- endpoints do
-      for m <- ep.methods do
-        histogram(methodLabel(m), ep.path, "200", ep.meta.function, server)
+      for accept <- ep.accepts; label <- endpointLabel(accept) do
+        histogram(label, ep.path, "200", ep.meta.function, server)
 
   def intercept(request: Request, endpoint: Endpoint, next: Request => RawResponse): RawResponse =
     val t0 = System.nanoTime()
@@ -58,7 +67,7 @@ class TimingInterceptor(server: String = "main") extends Interceptor:
               finally
                 val delta = (System.nanoTime() - t0) / 1E9
                 histogram(
-                  methodLabel(request.method),
+                  requestLabel(request),
                   endpoint.path,
                   r.status.toString(),
                   endpoint.meta.function,
@@ -70,7 +79,7 @@ class TimingInterceptor(server: String = "main") extends Interceptor:
       case ws: WsResponse =>
         val delta = (System.nanoTime() - t0) / 1E9
         histogram(
-          methodLabel(request.method),
+          requestLabel(request),
           endpoint.path,
           "101",
           endpoint.meta.function,

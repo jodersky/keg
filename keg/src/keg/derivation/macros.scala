@@ -258,7 +258,7 @@ def endpointImpl(using qctx: Quotes)(
   '{
     keg.model.Endpoint(
       path = ${Expr(path)},
-      methods = ${annot.asExprOf[keg.derivation.BaseApi#request]}.methods,
+      accepts = ${annot.asExprOf[keg.derivation.BaseApi#request]}.accepts,
       invoke = ${invokeFunc},
       meta = keg.model.EndpointMeta(
         file = ${Expr(method.pos.get.sourceFile.path)},

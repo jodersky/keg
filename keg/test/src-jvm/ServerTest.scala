@@ -6,7 +6,7 @@ object ServerTest extends TestSuite:
     test("basic"):
       val endpoints = Seq(
         keg.Endpoint(
-          "/hello", Seq("GET"),
+          "/hello", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             keg.Response(
               "Hello, World!"
@@ -42,7 +42,7 @@ object ServerTest extends TestSuite:
     test("method not allowed"):
       val endpoints = Seq(
         keg.Endpoint(
-          "/hello", Seq("GET"),
+          "/hello", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             keg.Response(
               "Hello, World!",
@@ -64,19 +64,19 @@ object ServerTest extends TestSuite:
     test("multiple endpoints"):
       val endpoints = Seq(
         keg.Endpoint(
-          "/hello", Seq("GET"),
+          "/hello", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             keg.Response("Hello, World!"),
           meta = keg.EndpointMeta()
         ),
         keg.Endpoint(
-          "/goodbye", Seq("GET"),
+          "/goodbye", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             keg.Response("Goodbye, World!"),
           meta = keg.EndpointMeta()
         ),
         keg.Endpoint(
-          "/all-methods", Seq("GET", "POST", "PUT", "DELETE", "PATCH"),
+          "/all-methods", Seq(keg.Accept.Method("GET"), keg.Accept.Method("POST"), keg.Accept.Method("PUT"), keg.Accept.Method("DELETE"), keg.Accept.Method("PATCH")),
           invoke = (req: keg.Request) =>
             keg.Response(s"Hello via ${req.method}!"),
           meta = keg.EndpointMeta()

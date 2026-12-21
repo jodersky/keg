@@ -16,7 +16,7 @@ object EndpointTest extends TestSuite:
   val tests = Tests:
     test("root request"):
       val endpoints = Seq(
-        keg.Endpoint("/", Seq("GET"),
+        keg.Endpoint("/", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             keg.Response(
               data = "Welcome to the root!",
@@ -34,7 +34,7 @@ object EndpointTest extends TestSuite:
     test("request"):
       val endpoints = Seq(
         keg.Endpoint(
-          "/echo", Seq("POST"),
+          "/echo", Seq(keg.Accept.Method("POST")),
           invoke = (req: keg.Request) =>
             keg.Response(
               data = req.text(),
@@ -74,7 +74,7 @@ object EndpointTest extends TestSuite:
     test("cookies"):
       val endpoints = Seq(
         keg.Endpoint(
-          "/cookies", Seq("GET"),
+          "/cookies", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             keg.Response(
               data = "Cookies!",
@@ -99,7 +99,7 @@ object EndpointTest extends TestSuite:
     test("session"):
       val endpoints = Seq(
         keg.Endpoint(
-          "/set-session", Seq("GET"),
+          "/set-session", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             keg.Response(
               data = "Session Set!",
@@ -108,7 +108,7 @@ object EndpointTest extends TestSuite:
           meta = keg.EndpointMeta()
         ),
         keg.Endpoint(
-          "/get-session", Seq("GET"),
+          "/get-session", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) => {
             val sessionId = req.session.get("session_id").getOrElse("no-session")
             keg.Response(
@@ -140,7 +140,7 @@ object EndpointTest extends TestSuite:
     test("flash"):
       val endpoints = Seq(
         keg.Endpoint(
-          "/set-flash", Seq("GET"),
+          "/set-flash", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             keg.Response(
               data = "Flash Set!",
@@ -149,7 +149,7 @@ object EndpointTest extends TestSuite:
           meta = keg.EndpointMeta()
         ),
         keg.Endpoint(
-          "/get-flash", Seq("GET"),
+          "/get-flash", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) => {
             val flashMsg = req.flash.get("info").getOrElse("no-flash")
             keg.Response(
@@ -159,7 +159,7 @@ object EndpointTest extends TestSuite:
           meta = keg.EndpointMeta()
         ),
         keg.Endpoint(
-          "/redirect", Seq("GET"),
+          "/redirect", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             keg.Response(
               (),
@@ -204,8 +204,8 @@ object EndpointTest extends TestSuite:
 
     test("handleError"):
       val endpoints = Seq(
-        keg.Endpoint("/hello", Seq("GET"), invoke = _ => keg.Response("hello"), meta = keg.EndpointMeta()),
-        keg.Endpoint("/boom", Seq("GET"), invoke = _ => throw IllegalStateException("secret"), meta = keg.EndpointMeta())
+        keg.Endpoint("/hello", Seq(keg.Accept.Method("GET")), invoke = _ => keg.Response("hello"), meta = keg.EndpointMeta()),
+        keg.Endpoint("/boom", Seq(keg.Accept.Method("GET")), invoke = _ => throw IllegalStateException("secret"), meta = keg.EndpointMeta())
       )
 
       test("default"):
@@ -254,7 +254,7 @@ object EndpointTest extends TestSuite:
     test("custom not found"):
       val endpoints = Seq(
         keg.Endpoint(
-          "/*", Seq("GET"),
+          "/*", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             keg.Response(
               data = "This is a custom 404 page",
@@ -272,7 +272,7 @@ object EndpointTest extends TestSuite:
     test("custom method not allowed"):
       val endpoints = Seq(
         keg.Endpoint(
-          "/hello", Seq("*"),
+          "/hello", Seq(keg.Accept.AnyMethod),
           invoke = (req: keg.Request) =>
             keg.Response(
               data = "This method is not allowed here",
@@ -290,7 +290,7 @@ object EndpointTest extends TestSuite:
     test("subpath endpoint"):
       val endpoints = Seq(
         keg.Endpoint(
-          "/files/*", Seq("GET"),
+          "/files/*", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) => {
             val remainingPath = req.remainingPathSegments.mkString("/")
             keg.Response(
@@ -300,7 +300,7 @@ object EndpointTest extends TestSuite:
           meta = keg.EndpointMeta()
         ),
         keg.Endpoint(
-          "/foo/*", Seq("GET"),
+          "/foo/*", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) => {
             val remainingPath = req.remainingPathSegments.mkString("/")
             keg.Response(
@@ -331,7 +331,7 @@ object EndpointTest extends TestSuite:
     test("static resources"):
       val endpoints = Seq(
         keg.Endpoint(
-          "/static/*", Seq("GET"),
+          "/static/*", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             keg.model.Static.directory(req, "/foo"),
           meta = keg.EndpointMeta()
@@ -379,7 +379,7 @@ object EndpointTest extends TestSuite:
     test("static media types"):
       val endpoints = Seq(
         keg.Endpoint(
-          "/static/*", Seq("GET"),
+          "/static/*", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             keg.Static.directory(req, "/foo", mimeTypes = keg.MimeTypes.ByExtension + ("txt" -> "text/x-custom")),
           meta = keg.EndpointMeta()
@@ -393,7 +393,7 @@ object EndpointTest extends TestSuite:
     test("static files"):
       val endpoints = Seq(
         keg.Endpoint(
-          "/static/*", Seq("GET"),
+          "/static/*", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             val root = sys.env("MILL_WORKSPACE_ROOT")
               keg.model.Static.directory(req, s"$root/keg/test/resources/foo", from = keg.Static.Filesystem),

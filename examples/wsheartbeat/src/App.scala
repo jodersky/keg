@@ -29,7 +29,7 @@ class Echo(settings: keg.Ws.Settings):
   val connections = AtomicInteger()
   val lastStatus = AtomicReference[keg.Ws.CloseStatus]()
 
-  @keg.get("/echo")
+  @keg.websocket("/echo")
   def echo(): keg.WsResponse = keg.WsResponse(handle, settings)
 
   private def handle(conn: keg.WsConnection): Unit =

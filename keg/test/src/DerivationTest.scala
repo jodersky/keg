@@ -47,7 +47,7 @@ object DerivationTest extends TestSuite:
       assert(app.routes.length == 1)
       val ep = app.routes.head.asInstanceOf[keg.Endpoint]
       assert(ep.path == "/hello/:name/:suffix/*")
-      assert(ep.methods == Seq("GET"))
+      assert(ep.accepts == Seq(keg.Accept.Method("GET")))
 
       val response = app.routes.head.asInstanceOf[keg.Endpoint].invoke(
         keg.Request(
@@ -144,7 +144,7 @@ object DerivationTest extends TestSuite:
 
     test("websocket derivation"):
       object app:
-        @keg.get("/ws/:user")
+        @keg.websocket("/ws/:user")
         def socket(user: String): keg.WsResponse =
           keg.WsResponse:
             channel => ()
@@ -152,6 +152,7 @@ object DerivationTest extends TestSuite:
         val routes = keg.routes()
 
       assert(app.routes.length == 1)
+      assert(app.routes.head.accepts == Seq(keg.Accept.Websocket))
 
     test("a built-in instance throws an HttpException"):
       val req = postRequest("", collection.mutable.ListBuffer.empty)

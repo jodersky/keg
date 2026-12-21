@@ -66,7 +66,7 @@ object TlsReloadTest extends TestSuite:
     val server = keg.Server(
       endpoints = Seq(
         keg.Endpoint(
-          "/ping", Seq("GET"),
+          "/ping", Seq(keg.Accept.Method("GET")),
           invoke = _ => keg.Response("pong")
         )
       ),

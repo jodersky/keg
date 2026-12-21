@@ -16,14 +16,9 @@ private[keg] object Httpd:
   def handler(kegHandler: Request => RawResponse): (h.Request, h.Response) => Unit = (req, res) =>
     val headers = req.headers()
 
-    // websockets over HTTP/2 are CONNECT requests (RFC 8441): keg routes them
-    // as in HTTP/1.1
-    val method =
-      if req.method() == "CONNECT" && WebSocket.isRequest(req) then "GET" else req.method()
-
     val scope = Scope()
     val request = Request(
-      method = method,
+      method = req.method(),
       target = req.target(),
       headers = headers,
       pathParams = Map.empty,
@@ -36,7 +31,9 @@ private[keg] object Httpd:
         case a: java.net.InetSocketAddress => a.getAddress
         case _ => java.net.InetAddress.getLoopbackAddress, // only TCP listeners for now
       clientCertificate = Platform.httpdClientCertificate(req),
-      scope = scope
+      scope = scope,
+      // a GET over HTTP/1.1, a CONNECT over HTTP/2 (RFC 8441)
+      isWebsocket = WebSocket.isRequest(req)
     )
 
     val sent =

@@ -57,7 +57,7 @@ class Room:
 val rooms = ConcurrentHashMap[String, Room]()
 def room(name: String): Room = rooms.computeIfAbsent(name, _ => Room())
 
-@keg.get("/chat/:roomName/:user")
+@keg.websocket("/chat/:roomName/:user")
 def chat(roomName: String, user: String): keg.WsResponse = keg.WsResponse: ws =>
   val r = room(roomName)
   val me = Subscriber(ws)

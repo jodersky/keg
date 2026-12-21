@@ -20,14 +20,18 @@ package keg.model
   * the `keg.routes()` macro to define endpoints in a more concise and
   * user-friendly way.
   *
+  * @param path The path, with parameters (e.g. `/users/:id`) and a trailing
+  *   wildcard segment.
+  * @param accepts The requests the endpoint accepts, see [[Accept]].
   * @param invoke The function that is called when the endpoint is invoked.
   * @param meta Metadata about the endpoint, such as the source file and line
   *   number where the endpoint was defined.
   */
-case class Endpoint(path: String, methods: Iterable[String], invoke: Request => RawResponse, meta: EndpointMeta)
+case class Endpoint(path: String, accepts: Iterable[Accept], invoke: Request => RawResponse, meta: EndpointMeta)
+
 object Endpoint:
-  def apply(path: String, methods: Iterable[String] = Seq("GET"), invoke: Request => RawResponse)(using pos: keg.util.Pos): Endpoint =
-    Endpoint(path, methods, invoke, EndpointMeta())
+  def apply(path: String, accepts: Iterable[Accept] = Seq(Accept.Method("GET")), invoke: Request => RawResponse)(using pos: keg.util.Pos): Endpoint =
+    Endpoint(path, accepts, invoke, EndpointMeta())
 
 case class EndpointMeta(
   file: String,
@@ -46,3 +50,12 @@ object EndpointMeta:
       column = pos.column,
       function = pos.function
     )
+
+/** A kind of request that an endpoint accepts. */
+enum Accept:
+  /** Requests with an HTTP method, as sent by the client (e.g. `GET`). */
+  case Method(method: String)
+  /** Websocket handshakes, over HTTP/1.1 (a `GET`) or HTTP/2 (a `CONNECT`). */
+  case Websocket
+  /** Requests with any HTTP method, but not websocket handshakes. */
+  case AnyMethod

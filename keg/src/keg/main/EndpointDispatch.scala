@@ -1,13 +1,15 @@
 package keg.main
 
-import keg.model.Endpoint
+import keg.model.{Accept, Endpoint}
 import collection.mutable as m
 
-// a higher-level wrapping of DispatchTrie, with support for HTTP methods
+/** A higher-level wrapping of DispatchTrie: the endpoints of a path are
+  * stored by what they accept.
+  */
 class EndpointDispatch:
   import EndpointDispatch.*
 
-  private val trie = DispatchTrie[m.Map[String, AddedEndpoint]]()
+  private val trie = DispatchTrie[m.Map[Accept, AddedEndpoint]]()
 
   def add(ep: Endpoint): Unit =
     val segs = keg.util.Util.splitPath(ep.path)
@@ -15,31 +17,31 @@ class EndpointDispatch:
 
     val value = AddedEndpoint(ep, params)
 
-    val methods = if ep.methods.isEmpty then Seq("*") else ep.methods
-
-    for method <- methods do
-      mmap.get(method) match
+    for accept <- ep.accepts do
+      mmap.get(accept) match
         case Some(existing) =>
           val meta = existing.ep.meta
           throw IllegalArgumentException(
-            s"error adding endpoint '${method.toUpperCase()} /${segs.mkString("/")}' (${meta}): another endpoint already exists at the same path and method"
+            s"error adding endpoint '/${segs.mkString("/")}' for $accept (${meta}): another endpoint already accepts it at the same path"
           )
         case None =>
-          mmap(method) = value
+          mmap(accept) = value
 
-  def lookup(path: collection.IndexedSeq[String], method: String): Option[LookupResult] =
+  /** The endpoint for a request: the endpoint that accepts it exactly, or,
+    * for a request with an HTTP method, the endpoint that accepts any method.
+    *
+    * @param request what the request is: `Accept.Method` or `Accept.Websocket`
+    */
+  private[keg] def lookup(path: collection.IndexedSeq[String], request: Accept): Option[LookupResult] =
     trie.lookup(path) match
       case None => None
       case Some(result) =>
-        result.value.get(method) match
-          case Some(ok) =>
-            Some(LookupResult(ok.ep, ok.paramNames.zip(result.bindings).toMap, result.remainingPathSegments))
-          case None =>
-            // '*' is a fallback
-            result.value.get("*") match
-              case Some(ok) =>
-                Some(LookupResult(ok.ep, ok.paramNames.zip(result.bindings).toMap, result.remainingPathSegments))
-              case None => None
+        val found = result.value.get(request).orElse:
+          request match
+            case _: Accept.Method => result.value.get(Accept.AnyMethod)
+            case _ => None
+        found.map: ok =>
+          LookupResult(ok.ep, ok.paramNames.zip(result.bindings).toMap, result.remainingPathSegments)
 
   /** Whether an endpoint matches the path, for any method. */
   def matchesPath(path: collection.IndexedSeq[String]): Boolean =

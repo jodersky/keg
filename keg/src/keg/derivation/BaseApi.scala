@@ -1,5 +1,6 @@
 package keg.derivation
 
+import keg.model.Accept
 import keg.model.Request
 
 trait BaseApi:
@@ -85,18 +86,28 @@ trait BaseApi:
   /** An annotation for marking endpoint methods.
     *
     * Each method annotated with this will be turned into a "simple" endpoint by
-    * the `route()` macro, using path and methods as selector. The macro will
+    * the `routes()` macro, using its path and what it accepts as selector. The macro will
     * generate code to extract the parameters of the method using `FromRequest`
     * instances, and to convert the return value of the method to a response
     * using a `ToResponse` instance.
     *
     * Note that a concrete class extending this trait MUST declare a `path:
     * String` argument as the first argument. This is necessary for the
-    * `route()` macro to work correctly.
+    * `routes()` macro to work correctly.
     */
-  class request(val path: String, val methods: Seq[String]) extends scala.annotation.StaticAnnotation
-  class get(path: String) extends request(path, Seq("GET"))
-  class post(path: String) extends request(path, Seq("POST"))
-  class put(path: String) extends request(path, Seq("PUT"))
-  class delete(path: String) extends request(path, Seq("DELETE"))
-  class patch(path: String) extends request(path, Seq("PATCH"))
+  class request(val path: String, val accepts: Seq[Accept]) extends scala.annotation.StaticAnnotation
+  class get(path: String) extends request(path, Seq(Accept.Method("GET")))
+  class post(path: String) extends request(path, Seq(Accept.Method("POST")))
+  class put(path: String) extends request(path, Seq(Accept.Method("PUT")))
+  class delete(path: String) extends request(path, Seq(Accept.Method("DELETE")))
+  class patch(path: String) extends request(path, Seq(Accept.Method("PATCH")))
+
+  /** An endpoint for websocket handshakes, over HTTP/1.1 or HTTP/2.
+    *
+    * The endpoint returns a `keg.WsResponse` to accept the websocket, or an
+    * ordinary response to refuse it. A path can have a websocket endpoint
+    * and a `@get` endpoint at the same time: handshakes go to the first, any
+    * other `GET` to the second. A request that isn't a handshake never
+    * reaches a websocket endpoint.
+    */
+  class websocket(path: String) extends request(path, Seq(Accept.Websocket))

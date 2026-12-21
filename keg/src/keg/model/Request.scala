@@ -6,7 +6,9 @@ import scala.concurrent.duration.Duration
 
 /** A HTTP request.
   * @param method
-  *   The HTTP method (e.g. GET, POST, etc).
+  *   The HTTP method (e.g. GET, POST, etc), as sent by the client. A websocket
+  *   handshake is a GET over HTTP/1.1, and a CONNECT over HTTP/2: see
+  *   `isWebsocket`.
   * @param uri
   *   The full request URI, including query string.
   * @param headers
@@ -47,6 +49,10 @@ import scala.concurrent.duration.Duration
   *   `scope.onClose` run once the request is done, after its response has
   *   been sent. See [[Scope]]. The server creates and closes it; whoever
   *   builds a request by hand (e.g. in a test) must close it themselves.
+  * @param isWebsocket
+  *   Whether the request is a websocket handshake, over HTTP/1.1 or HTTP/2.
+  *   Handshakes are routed to the endpoints that list `WEBSOCKET` among their
+  *   methods (e.g. with `@keg.websocket`).
   */
 case class Request(
     // exchange: HttpServerExchange,
@@ -61,7 +67,8 @@ case class Request(
     body: BodyOptions => java.io.InputStream,
     remoteIp: java.net.InetAddress,
     clientCertificate: Option[ClientCertificate],
-    scope: Scope
+    scope: Scope,
+    isWebsocket: Boolean = false
 ):
 
   private val qi = target.indexOf('?')

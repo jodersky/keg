@@ -36,9 +36,12 @@ This is a DELETE request
 */
 
 // However, you can also use the more general `@keg.request` annotation to
-// specify the path and method(s) directly
+// specify the path and the requests it accepts directly
 //snippet:start
-@keg.request("/generic", methods = Seq("GET", "POST", "custommethod"))
+@keg.request(
+  "/generic",
+  accepts = Seq(keg.Accept.Method("GET"), keg.Accept.Method("POST"), keg.Accept.Method("custommethod"))
+)
 def foo2() = "bar"
 //snippet:end
 /* usage snippet

@@ -4,6 +4,7 @@ import keg.model.Request
 import keg.model.Response
 import keg.model.RawResponse
 import keg.model.Data
+import keg.model.Accept
 import keg.model.Endpoint
 import keg.model.EndpointMeta
 import keg.model.WsResponse
@@ -86,24 +87,28 @@ case class Server(
 
   // invokes the endpoint, and handleError if needed
   private def invoke(ep: Endpoint, req: Request): RawResponse =
-    if !WebAppUtil.checkCsrf(req.method, req.headers, csrfAllowedOrigins) then
+    // Websocket handshakes are checked by their origin instead of the CSRF
+    // check: they are GET requests over HTTP/1.1, which it would let through,
+    // and CONNECT requests over HTTP/2. Only a request that is a handshake
+    // (`isWebsocket`) can open a websocket.
+    if req.isWebsocket then
+      if !WebAppUtil.checkWebsocketOrigin(req.headers, csrfAllowedOrigins) then
+        reject(req, 403, "Cross-origin websocket handshake rejected")
+      else run(ep, req)
+    else if !WebAppUtil.checkCsrf(req.method, req.headers, csrfAllowedOrigins) then
       reject(req, 403, "CSRF validation failed")
-    // Websocket handshakes are GET requests, which checkCsrf allows. httpd
-    // upgrades only requests with a sec-websocket-version header, over any
-    // version of HTTP: any other request can't open a websocket.
-    else if req.headers.get("sec-websocket-version").isDefined &&
-        !WebAppUtil.checkWebsocketOrigin(req.headers, csrfAllowedOrigins) then
-      reject(req, 403, "Cross-origin websocket handshake rejected")
-    else
-      try ep.invoke(req)
-      catch
-        // the client is gone, or too slow: nothing to answer. httpd handles
-        // them (and doesn't log them as errors).
-        case e @ (_: keg.httpd.ConnectionClosedException | _: keg.httpd.StreamResetException |
-            _: keg.httpd.IoTimeoutException) =>
-          throw e
-        case scala.util.control.NonFatal(e) =>
-          handleError(req, e)
+    else run(ep, req)
+
+  private def run(ep: Endpoint, req: Request): RawResponse =
+    try ep.invoke(req)
+    catch
+      // the client is gone, or too slow: nothing to answer. httpd handles
+      // them (and doesn't log them as errors).
+      case e @ (_: keg.httpd.ConnectionClosedException | _: keg.httpd.StreamResetException |
+          _: keg.httpd.IoTimeoutException) =>
+        throw e
+      case scala.util.control.NonFatal(e) =>
+        handleError(req, e)
 
   private val handlerFunc: Request => RawResponse = (req0: Request) =>
     scribe.debug(s"Received request: ${req0.method} ${req0.path}")
@@ -119,13 +124,14 @@ case class Server(
 
     val decodedPathSegments = Util.splitPath(req0.path)
 
-    val lookupResult = dispatch.lookup(decodedPathSegments, req0.method)
+    val accept = if req0.isWebsocket then Accept.Websocket else Accept.Method(req0.method)
+    val lookupResult = dispatch.lookup(decodedPathSegments, accept)
 
     val response0 = lookupResult match
       case None =>
         val req = req0.copy(session = sessionData, flash = flashData)
         if dispatch.matchesPath(decodedPathSegments) then
-          reject(req, 405, s"Method ${req0.method} is not allowed for ${req0.path}")
+          reject(req, 405, "Method Not Allowed")
         else
           reject(req, 404, s"No route for ${req0.path}")
       case Some(result) =>

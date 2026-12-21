@@ -186,10 +186,13 @@ This is a DELETE request
 ```
 
 However, you can also use the more general `@keg.request` annotation to
-specify the path and method(s) directly
+specify the path and the requests it accepts directly
 
 ```scala
-@keg.request("/generic", methods = Seq("GET", "POST", "custommethod"))
+@keg.request(
+  "/generic",
+  accepts = Seq(keg.Accept.Method("GET"), keg.Accept.Method("POST"), keg.Accept.Method("custommethod"))
+)
 def foo2() = "bar"
 ```
 
@@ -1103,7 +1106,7 @@ event, however the connection ended.
 
 
 ```scala
-@keg.get("/hello/:x")
+@keg.websocket("/hello/:x")
 def hello(x: String): keg.RawResponse =
   if x != "secret" then
     // you can also return a normal HTTP response in a websocket handler if you
@@ -1207,7 +1210,7 @@ class Room:
 val rooms = ConcurrentHashMap[String, Room]()
 def room(name: String): Room = rooms.computeIfAbsent(name, _ => Room())
 
-@keg.get("/chat/:roomName/:user")
+@keg.websocket("/chat/:roomName/:user")
 def chat(roomName: String, user: String): keg.WsResponse = keg.WsResponse: ws =>
   val r = room(roomName)
   val me = Subscriber(ws)
@@ -1266,7 +1269,7 @@ Full source and tests: [examples/wsticker](examples/wsticker)
 
 
 ```scala
-@keg.get("/ticker")
+@keg.websocket("/ticker")
 def ticker(): keg.WsResponse = keg.WsResponse: ws =>
   val symbols = ConcurrentHashMap.newKeySet[String]()
 
@@ -1340,7 +1343,7 @@ class Echo(settings: keg.Ws.Settings):
   val connections = AtomicInteger()
   val lastStatus = AtomicReference[keg.Ws.CloseStatus]()
 
-  @keg.get("/echo")
+  @keg.websocket("/echo")
   def echo(): keg.WsResponse = keg.WsResponse(handle, settings)
 
   private def handle(conn: keg.WsConnection): Unit =
@@ -1417,7 +1420,7 @@ def handle(request: String): String =
     catch case NonFatal(e) => ujson.Obj("id" -> id, "error" -> e.getMessage)
   ujson.write(response)
 
-@keg.get("/rpc")
+@keg.websocket("/rpc")
 def rpc(): keg.WsResponse = keg.WsResponse: ws =>
   val executor = Executors.newVirtualThreadPerTaskExecutor()
   val slots = Semaphore(16)
@@ -1469,7 +1472,7 @@ Full source and tests: [examples/wsprogress](examples/wsprogress)
 
 
 ```scala
-@keg.get("/jobs/:steps")
+@keg.websocket("/jobs/:steps")
 def job(steps: Int): keg.RawResponse =
   if steps < 1 || steps > 100 then
     keg.Response("steps must be between 1 and 100\n", status = 400)
@@ -1716,13 +1719,13 @@ endpoints programmatically.
 val routes = Seq(
   keg.Endpoint(
     path = "/",
-    methods = Seq("GET"),
+    accepts = Seq(keg.Accept.Method("GET")),
     invoke = _ =>
       keg.Response("Hello, World!", 200)
   ),
   keg.Endpoint(
     path = "/echo",
-    methods = Seq("POST"),
+    accepts = Seq(keg.Accept.Method("POST")),
     invoke = req =>
       val body = req.text()
       keg.Response(s"Echo: $body", 200)

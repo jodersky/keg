@@ -26,7 +26,7 @@ object Reloader extends Interceptor:
   override val endpoints = Seq(
     keg.model.Endpoint(
       "/__dev_ws",
-      Seq("GET"),
+      Seq(keg.model.Accept.Websocket),
       invoke = (request: keg.model.Request) =>
         val r = keg.model.WsResponse(
           channel =>
@@ -48,7 +48,7 @@ object Reloader extends Interceptor:
     ),
     keg.model.Endpoint(
       "/__dev_ws.js",
-      Seq("GET"),
+      Seq(keg.model.Accept.Method("GET")),
       invoke = (request: keg.model.Request) =>
         keg.model.Static.file(request, "/reload.js")
     )

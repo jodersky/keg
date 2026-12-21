@@ -45,7 +45,7 @@ def authorizationCodeFlow(
   val failure = keg.Response("You may close this window.", 200)
 
   val ep = keg.model.Endpoint(
-    callback, Seq("GET"),
+    callback, Seq(keg.Accept.Method("GET")),
     invoke = req =>
       try
         if req.params.contains("error") then

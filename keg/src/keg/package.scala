@@ -13,6 +13,7 @@ export keg.httpd.Headers
 export keg.httpd.DataRate
 export keg.model.Scope
 export keg.model.Endpoint
+export keg.model.Accept
 export keg.model.EndpointMeta
 export keg.model.RawResponse
 export keg.model.Static
@@ -34,6 +35,7 @@ export default.post
 export default.put
 export default.delete
 export default.patch
+export default.websocket
 export default.FromPath
 export default.FromRequest
 export default.FromBody

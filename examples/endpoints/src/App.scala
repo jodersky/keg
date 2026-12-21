@@ -16,13 +16,13 @@ package app
 val routes = Seq(
   keg.Endpoint(
     path = "/",
-    methods = Seq("GET"),
+    accepts = Seq(keg.Accept.Method("GET")),
     invoke = _ =>
       keg.Response("Hello, World!", 200)
   ),
   keg.Endpoint(
     path = "/echo",
-    methods = Seq("POST"),
+    accepts = Seq(keg.Accept.Method("POST")),
     invoke = req =>
       val body = req.text()
       keg.Response(s"Echo: $body", 200)

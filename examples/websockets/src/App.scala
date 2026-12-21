@@ -11,7 +11,7 @@ package app
 // event, however the connection ended.
 //
 //snippet:start
-@keg.get("/hello/:x")
+@keg.websocket("/hello/:x")
 def hello(x: String): keg.RawResponse =
   if x != "secret" then
     // you can also return a normal HTTP response in a websocket handler if you

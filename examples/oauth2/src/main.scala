@@ -284,11 +284,11 @@ def serve(
   val metaServer = keg.Server(
     endpoints = Seq(
       keg.model.Endpoint(
-        "/health", Seq("GET"),
+        "/health", Seq(keg.Accept.Method("GET")),
         invoke = _ => keg.Response("OK")
       ),
       keg.model.Endpoint(
-        "/metrics", Seq("GET"),
+        "/metrics", Seq(keg.Accept.Method("GET")),
         invoke = _ => keg.Response(ustats.Registry.global)
       ),
     ),

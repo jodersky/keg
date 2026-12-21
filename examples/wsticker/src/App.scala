@@ -30,7 +30,7 @@ object Ticker:
     100 + h % 100 + 5 * math.sin(tick / 10.0 + h)
 
 //snippet:start
-@keg.get("/ticker")
+@keg.websocket("/ticker")
 def ticker(): keg.WsResponse = keg.WsResponse: ws =>
   val symbols = ConcurrentHashMap.newKeySet[String]()
 

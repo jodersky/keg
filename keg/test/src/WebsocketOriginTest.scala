@@ -14,9 +14,10 @@ object WebsocketOriginTest extends TestSuite:
       endpoints = Seq(
         keg.model.Endpoint(
           "/ws",
+          Seq(keg.Accept.Method("GET"), keg.Accept.Websocket),
           invoke = req =>
             invocations.incrementAndGet()
-            if req.headers.get("upgrade").isDefined then keg.model.WsResponse(_ => ())
+            if req.isWebsocket then keg.model.WsResponse(_ => ())
             else keg.model.Response[keg.model.Data]("not a websocket")
         )
       ),
