@@ -258,6 +258,16 @@ object ServerTest extends TestSuite:
           c.send("POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 3\r\n\r\nabc")
           assert(c.readResponse()._1 == "HTTP/1.1 200 OK")
           assert(c.closed)
+      test("the response to a rejected body isn't lost"):
+        // closing with the rest of the body unread would reset the connection,
+        // and with it the response the client hasn't read yet
+        withServer(config = ServerConfig(maxBodySize = 10)): server =>
+          for _ <- 1 to 20 do
+            val c = Client(server.port)
+            c.send("POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 262144\r\n\r\n" + "x" * 262144)
+            assert(c.readResponse()._1 == "HTTP/1.1 413 Content Too Large")
+            assert(c.closed)
+            c.close()
 
     test("connection limit"):
       withServer(config = ServerConfig(maxConnections = 1)): server =>

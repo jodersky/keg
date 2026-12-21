@@ -7,6 +7,7 @@ import java.net.{SocketAddress, SocketTimeoutException}
 import javax.net.ssl.SSLSession
 import keg.httpd.exchange.{Exchange, ServerRequest, ServerResponse}
 import keg.httpd.io.{BufferedInput, ConnectionOutput, IoGuard}
+import scala.concurrent.duration.*
 
 /** HTTP/1.x on a connection: requests are read and handled one after
   * another, on the connection's thread.
@@ -23,7 +24,8 @@ import keg.httpd.io.{BufferedInput, ConnectionOutput, IoGuard}
   * @param writeGuard the guard of `out`
   * @param idle called with true while waiting for a request, when stopping
   *   the server may end the connection, and with false once one arrives
-  * @param shutdownOutput half-closes the connection, for tunnels
+  * @param shutdownOutput half-closes the connection, for tunnels and
+  *   lingering closes
   * @param close closes the connection
   * @param register registers a shutdown hook of a tunnel with the connection
   */
@@ -142,5 +144,38 @@ private[httpd] final class Http1Connection(
       () => res.sendContinue()
     )
 
-    if !Exchange.run(handler, req.nn, res, head.method, head.target) then return false
-    res.finish() && req.nn.finish(config.maxDrainSize, System.nanoTime() + config.drainTimeout.toNanos)
+    val reusable =
+      Exchange.run(handler, req.nn, res, head.method, head.target) &&
+        res.finish() &&
+        req.nn.finish(config.maxDrainSize, System.nanoTime() + config.drainTimeout.toNanos)
+    if !reusable && res.complete && !req.nn.bodyConsumed then linger()
+    reusable
+
+  /** After a response sent before the request's body was read (a body too
+    * large, an error of the handler, ...), half-close the connection and
+    * read and drop what the client still sends, for a while: closing with
+    * unread data makes TCP reset the connection, and the client may lose the
+    * response (RFC 9112 §9.6).
+    */
+  private def linger(): Unit =
+    // TLS sends close_notify: a write, which blocks if the client doesn't read
+    writeGuard.setMinRate(DataRate.Off)
+    writeGuard.setDeadline(System.nanoTime() + Http1Connection.LingerTime.toNanos)
+    try writeGuard.guard(0)(shutdownOutput())
+    catch case _: IOException => return
+    in.setMinRate(DataRate.Off)
+    in.setDeadline(System.nanoTime() + Http1Connection.LingerTime.toNanos)
+    val scratch = new Array[Byte](16 * 1024)
+    var left = Http1Connection.LingerBytes
+    try
+      while left > 0 do
+        val n = in.read(scratch, 0, scratch.length)
+        if n < 0 then return
+        left -= n
+    catch case _: IOException => ()
+
+private[httpd] object Http1Connection:
+  /** How long [[Http1Connection.linger]] reads, at most. */
+  val LingerTime: FiniteDuration = 1.second
+  /** How much it reads, at most. */
+  val LingerBytes: Long = 1024 * 1024
