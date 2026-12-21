@@ -15,15 +15,15 @@ import scala.concurrent.duration.*
   * `backlog` is the maximum length of the queue of pending connections. 0, the
   * default, uses the system's maximum (`net.core.somaxconn` on Linux): when
   * many clients connect at once, connections that don't fit in the queue are
-  * retried by the client after a second or more. With `tls`, connections are
-  * encrypted (HTTPS).
+  * retried by the client after a second or more. With `tls` other than
+  * [[Tls.Off]], the default, connections are encrypted (HTTPS).
   */
 enum Listener:
   /** A TCP socket. Port 0 picks a free port, see [[HttpServer.boundAddresses]].
     * The default host, `::`, accepts connections on all interfaces (over IPv4
     * too, on a dual-stack system).
     */
-  case Tcp(host: String = "::", port: Int, backlog: Int = 0, tls: Option[Tls] = None)
+  case Tcp(host: String = "::", port: Int, backlog: Int = 0, tls: Tls = Tls.Off)
 
   /** A Unix domain socket, at `path` in the file system.
     *
@@ -32,9 +32,9 @@ enum Listener:
     * live socket or any other kind of file. The file is deleted when the
     * server stops.
     */
-  case Unix(path: Path, backlog: Int = 0, tls: Option[Tls] = None)
+  case Unix(path: Path, backlog: Int = 0, tls: Tls = Tls.Off)
 
-  def tls: Option[Tls]
+  def tls: Tls
 
 /** TLS settings of a listener. Only supported on the JVM: Scala Native has no
   * TLS implementation. There, programs that create a [[Tls.Context]] don't
@@ -55,6 +55,9 @@ sealed trait Tls
 // passes these types around, so that servers without TLS link.
 object Tls:
   private val keepParameters: Any => Unit = _ => ()
+
+  /** No TLS: connections are not encrypted (plain HTTP). */
+  case object Off extends Tls
 
   /** TLS with credentials from an `SSLContext`, for full control.
     *
@@ -300,7 +303,7 @@ class HttpServer(
     started = true
     val contexts =
       try
-        val cs = listeners.map(_.tls.map(loadTls))
+        val cs = listeners.map(l => loadTls(l.tls))
         for l <- listeners do acceptors :+= bind(l)
         cs
       catch
@@ -317,12 +320,13 @@ class HttpServer(
     acceptThreads = acceptors.zip(contexts).map: (a, tls) =>
       Platform.startThread(s"httpd-accept-${a.localAddress}")(acceptLoop(a, tls))
 
-  private def loadTls(tls: Tls): Tls.Context = tls match
-    case c: Tls.Context => c
+  private def loadTls(tls: Tls): Option[Tls.Context] = tls match
+    case Tls.Off => None
+    case c: Tls.Context => Some(c)
     case f: Tls.Files =>
       val (c, watcher) = Platform.loadTls(f)
       tlsWatchers :+= watcher
-      c
+      Some(c)
 
   private def bind(l: Listener): ListeningSocket = l match
     case Listener.Tcp(host, port, backlog, _) => Platform.listenTcp(host, port, queueLength(backlog))

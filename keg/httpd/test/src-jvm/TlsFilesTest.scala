@@ -176,7 +176,7 @@ object TlsFilesTest extends TestSuite:
 
     test("invalid files fail start"):
       def start(files: Tls.Files): Throwable =
-        val server = HttpServer(describe, Seq(Listener.Tcp("127.0.0.1", 0, tls = Some(files))))
+        val server = HttpServer(describe, Seq(Listener.Tcp("127.0.0.1", 0, tls = files)))
         try
           server.start()
           server.kill()

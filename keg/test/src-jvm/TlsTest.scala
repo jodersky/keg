@@ -26,11 +26,11 @@ object TlsTest extends TestSuite:
 
     val server = keg.Server(
       routes = routes,
-      listeners = Seq(keg.Listener.Tcp("::1", 0, tls = Some(keg.Tls.Files(
+      listeners = Seq(keg.Listener.Tcp("::1", 0, tls = keg.Tls.Files(
         key.toNIO, cert.toNIO,
         clientCas = clientCa.map(_.toNIO).toSeq,
         clientAuth = if clientCa.isDefined then keg.ClientAuth.Requested else keg.ClientAuth.Off
-      ))))
+      )))
     )
     server.start()
     try

@@ -20,6 +20,6 @@ object H2specMain:
       handler,
       Seq(
         Listener.Tcp("127.0.0.1", port),
-        Listener.Tcp("127.0.0.1", tlsPort, tls = Some(Tls.Context(TlsTest.serverContext)))
+        Listener.Tcp("127.0.0.1", tlsPort, tls = Tls.Context(TlsTest.serverContext))
       )
     ).start()

@@ -71,7 +71,7 @@ object TlsTest extends TestSuite:
     tls: Tls = Tls.Context(serverContext),
     config: ServerConfig = ServerConfig()
   )(f: Int => A): A =
-    val server = HttpServer(handler, Seq(Listener.Tcp("127.0.0.1", 0, tls = Some(tls))), config)
+    val server = HttpServer(handler, Seq(Listener.Tcp("127.0.0.1", 0, tls = tls)), config)
     server.start()
     try f(server.boundAddresses.head.asInstanceOf[InetSocketAddress].getPort)
     finally
@@ -359,7 +359,7 @@ object TlsTest extends TestSuite:
             c.await(CloseNotify)
           finally c.close()
       test("when the server stops"):
-        val server = HttpServer(echo, Seq(Listener.Tcp("127.0.0.1", 0, tls = Some(Tls.Context(serverContext)))))
+        val server = HttpServer(echo, Seq(Listener.Tcp("127.0.0.1", 0, tls = Tls.Context(serverContext))))
         server.start()
         try
           val c = SClient(server.boundAddresses.head.asInstanceOf[InetSocketAddress].getPort)

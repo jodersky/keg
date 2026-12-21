@@ -55,7 +55,7 @@ val serverWithConfig = keg.Server(
     keg.Listener.Tcp("::", 8081),
     keg.Listener.Tcp("::1", 8082), // you can even listen on multiple ports!
     keg.Listener.Unix(java.nio.file.Path.of("app.sock")), // or on a Unix domain socket
-    keg.Listener.Tcp(port = 8443, tls = Some(keg.Tls.Files(keyPath, certPath))) // see the TLS example for more info on HTTPS
+    keg.Listener.Tcp(port = 8443, tls = keg.Tls.Files(keyPath, certPath)) // see the TLS example for more info on HTTPS
   )
 )
 //snippet:end

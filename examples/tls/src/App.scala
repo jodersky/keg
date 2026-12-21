@@ -16,10 +16,10 @@ val server = keg.Server(
   listeners = Seq(
     keg.Listener.Tcp(
       port = 8443,
-      tls = Some(keg.Tls.Files(
+      tls = keg.Tls.Files(
         key = Path.of("creds/server.key"),
         cert = Path.of("creds/server.crt")
-      ))
+      )
     )
   )
 )
@@ -54,12 +54,12 @@ val serverWithClientAuth = keg.Server(
   listeners = Seq(
     keg.Listener.Tcp(
       port = 8443,
-      tls = Some(keg.Tls.Files(
+      tls = keg.Tls.Files(
         key = Path.of("creds/server.key"),
         cert = Path.of("creds/server.crt"),
         clientCas = Seq(Path.of("creds/client-ca.crt")),
         clientAuth = keg.ClientAuth.Requested
-      ))
+      )
     )
   )
 )

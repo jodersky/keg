@@ -90,9 +90,9 @@ private[keg] object Httpd:
           val host = inet.getAddress match
             case ipv6: java.net.Inet6Address => s"[${compactIpv6(ipv6)}]"
             case other => other.getHostAddress
-          val scheme = if listener.tls.isDefined then "https" else "http"
+          val scheme = if listener.tls != h.Tls.Off then "https" else "http"
           s"$scheme://$host:${inet.getPort}"
-        case unix => s"unix:$unix" + (if listener.tls.isDefined then " (TLS)" else "")
+        case unix => s"unix:$unix" + (if listener.tls != h.Tls.Off then " (TLS)" else "")
 
   private def compactIpv6(addr: java.net.Inet6Address): String =
     val bytes = addr.getAddress() // 16 bytes, big-endian

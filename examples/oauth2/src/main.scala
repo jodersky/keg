@@ -263,10 +263,10 @@ def serve(
     keg.Listener.Tcp(
       host = config.server.host,
       port = config.server.port,
-      tls = Some(keg.Tls.Files(
+      tls = keg.Tls.Files(
         key = config.server.key.get.toNIO,
         cert = config.server.cert.get.toNIO
-      ))
+      )
     )
   else
     keg.Listener.Tcp(
