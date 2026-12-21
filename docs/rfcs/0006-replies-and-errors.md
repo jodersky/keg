@@ -1,7 +1,7 @@
 # RFC 6 - Typed replies and error handling in config traits
 
 status
-: proposed
+: implemented
 
 ## Summary
 

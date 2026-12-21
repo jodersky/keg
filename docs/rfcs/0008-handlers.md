@@ -3,9 +3,9 @@
 status
 : proposed
 
-## Summary
+## Overview
 
-This RFC proposes splitting `keg.Server` into two parts:
+This RFC splits `keg.Server` into two parts:
 
 - `keg.Handler`: the application. It is built from routes and the settings
   that go with them, such as `handleError`, interceptors and secrets.
@@ -23,7 +23,9 @@ application.
 keeps its current signature, as shorthand for a server running
 `keg.Handler(routes, ...)`. keg-httpd is unchanged.
 
-## Background
+## Context
+
+### How keg-httpd runs an application
 
 keg-httpd's contract with its application is one function, called for every
 request:
@@ -31,6 +33,12 @@ request:
 ```scala
 class HttpServer(handler: (Request, Response) => Unit, listeners: Seq[Listener], config: ServerConfig)
 ```
+
+The function reads the request and writes the response. httpd owns the
+sockets, TLS, the protocols (HTTP/1.1 and HTTP/2, with trailers) and the
+lifecycle: `start`, `stop`, `kill` and `awaitTermination`.
+
+### What keg.Server does
 
 `keg.Server` does two jobs:
 
@@ -41,33 +49,90 @@ class HttpServer(handler: (Request, Response) => Unit, listeners: Seq[Listener],
   TLS settings for HTTPS) and `config`: it starts and stops it, and reports
   the addresses it listens on.
 
-There is one route trie per `Server`, and so one per set of ports. Interceptors
-have no lifecycle: an interceptor is `intercept`, and the routes it adds.
+There is one route trie per `Server`, and so one per set of ports. The
+function it builds is private: only the `Server` that builds it can run it.
+Interceptors have no lifecycle: an interceptor is `intercept`, and the routes
+it adds.
 
-## Motivation
+`Server` is a case class. Programs, tests mostly, use `copy` to run an
+application on other listeners, e.g. `server.copy(listeners =
+Seq(keg.Listener.Tcp("::1", 0)))`.
 
-A `keg.Server` serves exactly one application: the routes and settings it is
-created with. Separating the application from the server makes it a value of
-its own, which can be combined with other applications on the same server.
-This makes the following possible:
+## Problems
 
-1. **Separate sites under different domains.** A process that serves several
-   sites, each under its own domain, on the same ports, cannot do so today.
-   Their routes share one trie, so two sites that both have `/` or `/login`
-   clash, and they share one set of secrets, one `handleError` and one set of
+1. **Separate sites can't share ports.** A process that serves several sites,
+   each under its own domain, on the same ports, cannot do so today. Their
+   routes share one trie, so two sites that both have `/` or `/login` clash.
+   They also share one set of secrets, one `handleError` and one set of
    interceptors. Running one `keg.Server` per site isn't a workaround: they
    would have to listen on different ports. TLS is ready for it: a listener
    can serve a certificate per domain, chosen by the name the client asks for
    (see `keg.Tls.Files`).
 
-2. **Other protocols on the same server.** A gRPC service should be able to
-   share the server, and its ports, with a keg application. gRPC isn't routed
-   by keg's trie, so choosing among tries can't serve it. Choosing among
-   functions can: a request with `content-type: application/grpc` goes to the
-   gRPC handler, any other to the keg application. keg-httpd already provides
-   what gRPC needs from the server: HTTP/2 and trailers.
+2. **Other protocols can't share a server with keg.** A gRPC service should
+   be able to share the server, and its ports, with a keg application. gRPC
+   isn't routed by keg's trie, and keg-httpd already provides what it needs
+   from the server: HTTP/2 and trailers. But a keg application can't be
+   combined with another httpd handler, because only its `Server` can run it.
 
-## Proposal
+3. **A keg application can't run on another server.** A program that creates
+   its own `keg.httpd.HttpServer`, e.g. to share it with other handlers or to
+   control its lifecycle, can't serve a keg application on it.
+
+## Goals and non-goals
+
+Goals:
+
+- A keg application is a value of its own, an httpd handler, that any httpd
+  server can run.
+- Several applications, each with its own routes and settings, can share a
+  server and its ports.
+- Handlers that aren't keg applications, such as gRPC, can share a server
+  with keg applications.
+- The simple case is unchanged: `keg.Server(routes, ...)` and
+  `server.copy(listeners = ...)` compile and behave as before.
+
+Non-goals:
+
+- A built-in dispatcher: choosing a handler (by host, content type, or
+  anything else) is a few lines of code, which the program writes.
+- gRPC itself.
+- Hosts as part of routes.
+- State shared between applications, such as a session for several sites.
+- Changes to keg-httpd.
+
+## Existing solutions
+
+### In keg today
+
+- **A reverse proxy** in front of several keg processes, each on its own
+  port, routes by host. This works, but adds a process and a configuration
+  outside the application for something it could do itself, and can't put
+  gRPC and keg on the same port of the same process.
+- **One application that checks the host** in its routes, or in an
+  interceptor. The routes of all sites still share one trie, so they can't
+  have the same paths, and all sites share their settings.
+
+### In other frameworks
+
+- **Go's `net/http`**: an application is an `http.Handler`, and handlers
+  compose: a program can pass a request on to another handler. `ServeMux`
+  patterns can include a host (`example.com/path`). gRPC-Go's server is an
+  `http.Handler` too, so it can share a server with other handlers, chosen
+  by the request's protocol and `content-type`.
+- **axum and tonic** (Rust) are built on tower services. An axum router is a
+  service, and so are tonic's gRPC services. They are commonly served on one
+  port by a service that chooses between them by `content-type`.
+- **Werkzeug and Flask** (Python): an application is a WSGI callable.
+  Werkzeug's `DispatcherMiddleware` combines applications by path prefix.
+  Flask can match hosts within one application, with `host_matching` and a
+  `host` per route, or subdomains with `subdomain`.
+
+The common idea is that an application is a plain function, or a value with
+one, that can be called from another. keg-httpd already has that shape, so
+keg's applications can take it too.
+
+## Proposed solution
 
 ### Handler
 
@@ -138,12 +203,10 @@ Default arguments are allowed on a constructor and on an `apply` at the same
 time, but only `apply` is found without `new`. A server built from a handler
 is therefore written `new keg.Server(handler, ...)`.
 
-Today `Server` is a case class, and programs (tests, mostly) use `copy` to run
-an application on other listeners, e.g. `server.copy(listeners =
-Seq(keg.Listener.Tcp("::1", 0)))`. `Server` keeps a `copy` for its own
-fields, `handler`, `listeners` and `config`, so these calls are unchanged. It
-is no longer a case class: a function has no useful equality, and the
-application settings are no longer fields of `Server`.
+`Server` keeps a `copy` for its own fields, `handler`, `listeners` and
+`config`, so that `server.copy(listeners = ...)` is unchanged. It is no longer
+a case class: a function has no useful equality, and the application settings
+are no longer fields of `Server`.
 
 ### Debug mode and the reloader
 
@@ -173,23 +236,12 @@ val blog = keg.Handler(blogRoutes, interceptors = Seq(TimingInterceptor("blog", 
 
 `keg.Handler` is exported from the `keg` package, alongside `keg.Server`.
 
-### Migration
-
-- `keg.Server(...)` and `server.copy(listeners = ...)` are unchanged.
-- `keg.Server.defaultHandleError` and `keg.Server.debugFromEnv` become
-  `keg.Handler.defaultHandleError` and `keg.Handler.debugFromEnv`.
-- Code that compares servers, or copies application settings of a server
-  (e.g. `server.copy(secrets = ...)`), builds a new server instead.
-- Code that wants several applications on one server moves the application
-  settings from `keg.Server(...)` to `keg.Handler(...)` and writes
-  `new keg.Server((req, res) => ..., listeners, config)`.
-
-## Examples
+### Examples
 
 These are not part of the proposal: they show programs that it makes
 possible, and would go into the documentation.
 
-### Several sites under different domains
+#### Several sites under different domains
 
 ```scala
 val shop = keg.Handler(shopRoutes, secrets = Seq(shopSecret))
@@ -247,7 +299,7 @@ Notes on what such code must get right:
 - **One site under several domains** is one handler that is chosen for
   several names: one trie and one set of cookies.
 
-### gRPC
+#### gRPC
 
 A gRPC module, sharing the server and its ports with a keg application:
 
@@ -320,3 +372,49 @@ There are three ways to avoid `new`, each with a cost:
 answers requests. `Site` would fit several domains, but reads oddly for a
 JSON-only API or one part of a server shared with gRPC. `App` would shadow
 `scala.App` after `import keg.*`.
+
+## Impact
+
+### Applications
+
+- `keg.Server(...)` and `server.copy(listeners = ...)` are unchanged.
+- `keg.Server.defaultHandleError` and `keg.Server.debugFromEnv` become
+  `keg.Handler.defaultHandleError` and `keg.Handler.debugFromEnv`.
+- Code that compares servers, or copies application settings of a server
+  (e.g. `server.copy(secrets = ...)`), builds a new server instead.
+- Code that wants several applications on one server moves the application
+  settings from `keg.Server(...)` to `keg.Handler(...)` and writes
+  `new keg.Server((req, res) => ..., listeners, config)`.
+
+### keg
+
+- `keg.Handler` holds what `Server` does to answer a request, and is exported
+  from the `keg` package.
+- `keg.Server` takes a handler, and its companion builds one from today's
+  settings. It is no longer a case class, and keeps a `copy` for its own
+  fields.
+- Handlers in debug mode warn when they are created, rather than the server
+  on start.
+- The documentation gains the examples above.
+
+keg-httpd is unchanged.
+
+### Security
+
+- Each application has its own secrets. A session or flash cookie signed by
+  one site isn't accepted by another, even if a client sends it to the other
+  host. Sites that share secrets, as they would within one `Server` today,
+  accept each other's cookies.
+- The host is chosen by the client. A program that dispatches by host sends a
+  request to the application it names, as a client could reach any site of
+  the server anyway: each application checks its own requests (CSRF and
+  origin checks, authentication), and doesn't rely on another having done
+  it.
+- A request that no handler gets is answered by the dispatching code, without
+  any application's checks or `handleError`.
+
+### Performance
+
+A program with one application runs as today. Dispatching among applications
+is a call of the chosen handler, after whatever the program checks, e.g. the
+host header. The cost is negligible.

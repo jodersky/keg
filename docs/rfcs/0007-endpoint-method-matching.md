@@ -1,7 +1,7 @@
 # RFC 7 - Endpoint method matching, and websockets
 
 status
-: proposed
+: implemented
 
 ## Overview
 
