@@ -12,9 +12,9 @@ export keg.model.BodyOptions
 export keg.httpd.Headers
 export keg.httpd.DataRate
 export keg.model.Scope
-export keg.model.Endpoint
+export keg.model.Route
 export keg.model.Accept
-export keg.model.EndpointMeta
+export keg.model.RouteMeta
 export keg.model.RawResponse
 export keg.model.Static
 export keg.model.MimeTypes
@@ -29,7 +29,7 @@ export keg.main.Interceptor
 export keg.main.Listener
 
 object default extends keg.derivation.Api
-export default.request
+export default.route
 export default.get
 export default.post
 export default.put

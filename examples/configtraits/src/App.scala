@@ -10,7 +10,7 @@ package app
 // is path-dependent on that object, instances defined inside it are scoped to
 // it and do not require touching the types' companion objects.
 //
-// Endpoints are then annotated with `@app.get` / `@app.post` (instead of the
+// Routes are then annotated with `@app.get` / `@app.post` (instead of the
 // global `@keg.get` / `@keg.post`) so the macro looks up `FromRequest`
 // instances in the right scope.
 
@@ -49,8 +49,8 @@ Page: 2, Page Size: 5
 // trait's `FromRequest`s. This is the place for work that several parameters
 // depend on, such as looking up the session of a request: the parameters then
 // read what they need from the context instead of each repeating the lookup.
-// (`wrap` runs around each endpoint of the trait: `next` extracts the
-// parameters, calls the endpoint, and converts its return value.)
+// (`wrap` runs around each route of the trait: `next` extracts the
+// parameters, calls the route, and converts its return value.)
 //
 // `keg.Api` has no context (it is `Unit`), so a trait with a context mixes in
 // the standard traits itself: `StandardFroms` for the built-in parameter
@@ -105,20 +105,20 @@ Not logged in
 
 // #### A reply type
 //
-// So far, endpoints returned values that keg knows how to turn into a
+// So far, routes returned values that keg knows how to turn into a
 // response, such as strings, through `ToResponse` instances. These instances
 // come from `RawReplies`, and each produces a response on its own.
 //
 // Sometimes all responses of a part of your application should have something
 // in common: a JSON API whose responses all use the same envelope, or HTML
 // pages which all share the same layout. A config trait can then define its
-// own *reply type*: what its endpoints produce, before `wrap` turns it into a
+// own *reply type*: what its routes produce, before `wrap` turns it into a
 // response. The trait's `ToResponse` instances produce a reply, and `wrap`
 // renders every reply, in one place.
 //
 // Here, each reply of an API is a status and a JSON payload, which `wrap` puts
 // in an envelope: `{"data": ...}` for a success, and `{"error": ...}` for an
-// error. The trait leaves out `RawReplies`, so its endpoints can only return
+// error. The trait leaves out `RawReplies`, so its routes can only return
 // what its own instances accept, and no response escapes the envelope.
 //snippet:start
 case class ApiReply(status: Int, payload: ujson.Value)
@@ -163,7 +163,7 @@ $ curl "http://localhost:8080/books/abc"
 {"error":"Invalid integer in path"}
 */
 
-// Since the trait has no `ToResponse` for anything else, an endpoint returning
+// Since the trait has no `ToResponse` for anything else, a route returning
 // something else doesn't compile. For example, a plain `keg.Response` would
 // bypass the envelope, so it is rejected:
 //snippet:start

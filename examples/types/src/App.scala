@@ -33,7 +33,7 @@ received 5 bytes
 
 // The `keg.Request` class gives you access to all parts of an HTTP request,
 // including headers, query parameters, etc. It's technically enough to
-// implement an endpoint, but it's usually more convenient to work with
+// implement a route, but it's usually more convenient to work with
 // higher-level abstractions that do validation and parsing for you.
 //
 // Keg has built-in support for parsing many common types, including:

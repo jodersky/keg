@@ -11,12 +11,12 @@ object WsTest extends TestSuite:
       f: Int => T
   ): T =
     val server = keg.Server(
-      endpoints = Seq(
-        keg.Endpoint(
+      routes = Seq(
+        keg.Route(
           "/ws",
           Seq(keg.Accept.Websocket),
           invoke = (req: keg.Request) => keg.WsResponse(handler, settings),
-          keg.EndpointMeta()
+          keg.RouteMeta()
         )
       ),
       listeners = Seq(keg.Listener.Http("localhost", 0))

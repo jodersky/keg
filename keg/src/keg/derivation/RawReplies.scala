@@ -36,7 +36,7 @@ trait LowPriorityReplies extends BaseApi:
   given RawResponseToResponse: ToResponse[keg.model.RawResponse] with
     def toResponse(response: keg.model.RawResponse, ctx: Context): RawResponse = response
 
-/** Raw replies: a config trait whose endpoints produce `RawResponse`s, with
+/** Raw replies: a config trait whose routes produce `RawResponse`s, with
   * the built-in `ToResponse` instances (`String`, `Array[Byte]`,
   * `Response[A]`, JSON, ...).
   *

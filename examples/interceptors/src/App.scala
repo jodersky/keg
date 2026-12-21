@@ -1,7 +1,7 @@
 package app
 
 // An *interceptor* is a component that sits between the server and your
-// endpoint handlers. It is called for every request that matches an endpoint,
+// route handlers. It is called for every request that matches a route,
 // and can:
 // - perform side effects before or after calling the handler, or once the
 //   response has been sent (e.g. logging)
@@ -10,7 +10,7 @@ package app
 // - short-circuit the request and return a response directly (e.g. auth checks)
 //
 // Interceptors are a good fit for cross-cutting concerns that are *opaque* to
-// the endpoint handlers — things they don't need to know about, such as
+// the route handlers — things they don't need to know about, such as
 // logging, metrics or compression. For concerns that the handler *does* need to
 // know about (e.g. the currently logged-in user), prefer a custom `FromRequest`
 // instance instead.
@@ -30,7 +30,7 @@ package app
 object LoggingInterceptor extends keg.Interceptor:
   def intercept(
     request: keg.Request,
-    endpoint: keg.Endpoint,
+    route: keg.Route,
     next: keg.Request => keg.RawResponse
   ): keg.RawResponse =
     val start = System.nanoTime()
@@ -57,7 +57,7 @@ import java.util.zip.{GZIPInputStream, GZIPOutputStream}
 object GzipInterceptor extends keg.Interceptor:
   def intercept(
     request: keg.Request,
-    endpoint: keg.Endpoint,
+    route: keg.Route,
     next: keg.Request => keg.RawResponse
   ): keg.RawResponse =
     // Decompress request body if Content-Encoding: gzip. The server limits
@@ -126,7 +126,7 @@ class Bounded(in: java.io.InputStream, max: Long) extends java.io.FilterInputStr
 case class ApiKeyInterceptor(validKey: String) extends keg.Interceptor:
   def intercept(
     request: keg.Request,
-    endpoint: keg.Endpoint,
+    route: keg.Route,
     next: keg.Request => keg.RawResponse
   ): keg.RawResponse =
     request.headers.get("x-api-key") match

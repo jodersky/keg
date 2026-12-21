@@ -14,7 +14,7 @@ package app
 // (Abnormal), like for any other connection that ends without a close
 // handshake.
 //
-// Both durations can be set per endpoint with `keg.Ws.Settings`. Shorter
+// Both durations can be set per route with `keg.Ws.Settings`. Shorter
 // values detect dead clients sooner, at the cost of more traffic.
 //
 // Full source and tests: [examples/wsheartbeat](examples/wsheartbeat)

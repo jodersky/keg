@@ -1,4 +1,4 @@
-package build.examples.endpoints
+package build.examples.routes
 
 import mill.scalalib.*
 

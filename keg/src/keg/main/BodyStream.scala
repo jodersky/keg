@@ -3,7 +3,7 @@ package keg.main
 import keg.model.HttpException
 import java.io.InputStream
 
-/** The request body as the endpoints see it: keg-httpd's exceptions for a
+/** The request body as the routes see it: keg-httpd's exceptions for a
   * body that is too large or malformed become `HttpException`s.
   *
   * Exceptions for a client that is gone or too slow pass through, for the

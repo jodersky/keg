@@ -12,7 +12,7 @@ object ExampleTests extends TestSuite:
     res
 
   val tests = Tests:
-    test("Endpoints"):
+    test("Routes"):
       withServer(app.server): baseUrl =>
 
         val r1 = requests.get(s"$baseUrl/")

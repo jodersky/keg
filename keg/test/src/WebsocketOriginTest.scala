@@ -2,17 +2,17 @@ import utest.*
 import java.nio.charset.StandardCharsets.US_ASCII
 import java.util.concurrent.atomic.AtomicInteger
 
-/** The origin of websocket handshakes is checked before the endpoint runs. */
+/** The origin of websocket handshakes is checked before the route runs. */
 object WebsocketOriginTest extends TestSuite:
 
   /** Send a GET request, and return the response's status and how many times
-    * the endpoint ran.
+    * the route ran.
     */
   def get(headers: String*): (Int, Int) =
     val invocations = AtomicInteger()
     val server = keg.Server(
-      endpoints = Seq(
-        keg.model.Endpoint(
+      routes = Seq(
+        keg.model.Route(
           "/ws",
           Seq(keg.Accept.Method("GET"), keg.Accept.Websocket),
           invoke = req =>
@@ -46,7 +46,7 @@ object WebsocketOriginTest extends TestSuite:
   )
 
   val tests = Tests:
-    test("another origin is rejected, without running the endpoint"):
+    test("another origin is rejected, without running the route"):
       val result = get((handshake :+ "Origin: https://evil.com")*)
       assert(result == (403, 0))
     test("the same origin is accepted"):

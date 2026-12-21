@@ -8,12 +8,12 @@ def echo(x: Int, req: keg.Request) =
   val z = req.text()
   s"Echo (param = $x, q = $y, body = $z)"
 
-val endpoints: Seq[keg.Endpoint] = keg.routes()
+val routes: Seq[keg.Route] = keg.routes()
 
 @main
 def run() =
   println("Starting server on http://localhost:8080")
-  val server = keg.Server(endpoints)
+  val server = keg.Server(routes)
 
   sys.addShutdownHook:
     server.stop()

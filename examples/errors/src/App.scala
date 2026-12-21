@@ -30,8 +30,8 @@ No such user
 // #### Aborting
 //
 // Returning a response works well when the error is the only thing the
-// endpoint has to decide. But often, the error turns up halfway through the
-// endpoint's code, or deep down in a helper function. Instead of passing it
+// route has to decide. But often, the error turns up halfway through the
+// route's code, or deep down in a helper function. Instead of passing it
 // back up, you can *abort* the request with `keg.abort`, from anywhere:
 //snippet:start
 def findUser(id: Int): String =
@@ -110,7 +110,7 @@ Something went wrong on our side, sorry!
 // site answers with HTML pages.
 //
 // Remember that a configuration trait (see "Configuration traits" above)
-// decides how its endpoints are called. Its `wrap` method runs around each of
+// decides how its routes are called. Its `wrap` method runs around each of
 // them, so it can catch their errors, before they reach the server's error
 // handler:
 //snippet:start

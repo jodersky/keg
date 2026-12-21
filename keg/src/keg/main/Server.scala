@@ -5,8 +5,8 @@ import keg.model.Response
 import keg.model.RawResponse
 import keg.model.Data
 import keg.model.Accept
-import keg.model.Endpoint
-import keg.model.EndpointMeta
+import keg.model.Route
+import keg.model.RouteMeta
 import keg.model.WsResponse
 import keg.main.DispatchTrie.DispatchLookup
 import keg.util.Util
@@ -14,10 +14,10 @@ import java.util.concurrent.TimeoutException
 
 /** A keg HTTP server, running on keg-httpd.
   *
-  * @param endpoints
-  *   The list of endpoints to serve.
+  * @param routes
+  *   The list of routes to serve.
   * @param handleError
-  *   Renders the exceptions that escape an endpoint: `keg.HttpException`s,
+  *   Renders the exceptions that escape a route: `keg.HttpException`s,
   *   thrown by `keg.abort`, by the built-in parameter instances, or by the
   *   request body (413), as well as any other exception, a bug. The server's
   *   own rejections are `HttpException`s too: a request that matches no route
@@ -44,7 +44,7 @@ import java.util.concurrent.TimeoutException
   *   of request bodies), timeouts, HTTP/2. See `keg.httpd.ServerConfig`.
   */
 case class Server(
-    val endpoints: Seq[Endpoint],
+    val routes: Seq[Route],
     handleError: (Request, Throwable) => RawResponse = Server.defaultHandleError,
     listeners: Seq[Listener] = Seq(Listener.Http("::", 8080)),
     debugMode: Boolean = Server.debugFromEnv,
@@ -58,7 +58,7 @@ case class Server(
     config: keg.httpd.ServerConfig = keg.httpd.ServerConfig()
 ):
   // scribe.info(s"Debug mode: $debugMode")
-  // scribe.info(s"Initializing Keg Server with ${endpoints.size} endpoints")
+  // scribe.info(s"Initializing Keg Server with ${routes.size} routes")
 
   private val runtimeSecrets: Seq[Array[Byte]] =
     if secrets.nonEmpty then
@@ -70,14 +70,14 @@ case class Server(
       scribe.warn("No secrets provided for server, using random secret. This means that sessions and flash will not be valid across server restarts, and any existing cookies will be invalidated!")
       Seq(Secret.check(Secret.random()))
 
-  private val dispatch = EndpointDispatch()
+  private val dispatch = RouteDispatch()
 
   private val activeInterceptors =
     if debugMode then interceptors ++ debugInterceptors
     else interceptors
 
-  for endpoint <- activeInterceptors.flatMap(_.endpoints) ++ endpoints do
-    dispatch.add(endpoint)
+  for route <- activeInterceptors.flatMap(_.routes) ++ routes do
+    dispatch.add(route)
 
   private val interceptorFn =
     Interceptor.compose(activeInterceptors)
@@ -85,8 +85,8 @@ case class Server(
   private def reject(req: Request, code: Int, message: String): RawResponse =
     handleError(req, keg.model.HttpException(code, message))
 
-  // invokes the endpoint, and handleError if needed
-  private def invoke(ep: Endpoint, req: Request): RawResponse =
+  // invokes the route, and handleError if needed
+  private def invoke(ep: Route, req: Request): RawResponse =
     // Websocket handshakes are checked by their origin instead of the CSRF
     // check: they are GET requests over HTTP/1.1, which it would let through,
     // and CONNECT requests over HTTP/2. Only a request that is a handshake
@@ -99,7 +99,7 @@ case class Server(
       reject(req, 403, "CSRF validation failed")
     else run(ep, req)
 
-  private def run(ep: Endpoint, req: Request): RawResponse =
+  private def run(ep: Route, req: Request): RawResponse =
     try ep.invoke(req)
     catch
       // the client is gone, or too slow: nothing to answer. httpd handles
@@ -207,7 +207,7 @@ case class Server(
     else
       scribe.debug("No interceptors active")
     for interceptor <- activeInterceptors do
-      interceptor.onStartup(this.endpoints)
+      interceptor.onStartup(this.routes)
 
     scribe.debug(s"Starting Keg server")
     server.start()

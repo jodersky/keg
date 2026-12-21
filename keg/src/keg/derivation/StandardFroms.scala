@@ -23,10 +23,10 @@ trait StandardFroms extends LowPriorityFroms:
 
   /** The maximum sizes of request bodies read by the standard `FromRequest`s.
     *
-    * Override it to change them for all endpoints of this config trait, e.g.
+    * Override it to change them for all routes of this config trait, e.g.
     * `override def limits = super.limits.copy(maxUploadSize = 1L << 30)`. To
-    * change them for only some endpoints, use a second config object for
-    * those, since endpoints use the `FromRequest`s of the object they are
+    * change them for only some routes, use a second config object for
+    * those, since routes use the `FromRequest`s of the object they are
     * annotated with (`@uploads.post` vs `@app.post`).
     */
   def limits: BodyLimits = BodyLimits()
@@ -102,7 +102,7 @@ trait StandardFroms extends LowPriorityFroms:
             Right(data)
       catch case _: UnsupportedOperationException =>
         // TODO: make this error handling more robust
-        keg.abort(400, "Multipart form data is not supported by this endpoint")
+        keg.abort(400, "Multipart form data is not supported by this route")
 
   /** Forms: the parser checks the limits of each part, `limits.maxFormSize`
     * and `limits.maxUploadSize`; together they bound the whole body.

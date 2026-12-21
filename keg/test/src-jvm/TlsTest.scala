@@ -7,14 +7,14 @@ object TlsTest extends TestSuite:
     cert: os.Path,
     clientCa: Option[os.Path]
   )(fn: String => Unit): Unit =
-    val endpoints = Seq(
-      keg.Endpoint(
+    val routes = Seq(
+      keg.Route(
         "/hello", Seq(keg.Accept.Method("GET")),
         invoke = req =>
           val name = req.clientCertificate.map(_.subject).getOrElse("world")
           keg.Response(s"Hello, ${name}!")
       ),
-      keg.Endpoint(
+      keg.Route(
         "/altnames", Seq(keg.Accept.Method("GET")),
         invoke = req =>
           val altNames = req.clientCertificate
@@ -25,7 +25,7 @@ object TlsTest extends TestSuite:
     )
 
     val server = keg.Server(
-      endpoints = endpoints,
+      routes = routes,
       listeners = Seq(keg.Listener.Https("::1", 0, key = key.toNIO, cert = cert.toNIO, clientCa = clientCa.map(_.toNIO)))
     )
     server.start()

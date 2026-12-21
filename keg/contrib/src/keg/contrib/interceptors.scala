@@ -1,14 +1,14 @@
 package keg.contrib
 
 import keg.main.Interceptor
-import keg.model.{Accept, Endpoint, Request, Response, RawResponse, WsResponse}
+import keg.model.{Accept, Route, Request, Response, RawResponse, WsResponse}
 import java.io.OutputStream
 
 class LoggingInterceptor extends Interceptor:
 
   override def intercept(
     request: Request,
-    endpoint: Endpoint,
+    route: Route,
     next: Request => RawResponse
   ): RawResponse =
     scribe.info(s"Incoming request: ${request.method} ${request.path}")
@@ -26,7 +26,7 @@ object TimingInterceptor:
     name = "http_request_duration_seconds",
     help = "Histogram of HTTP request durations in seconds",
     buckets = ustats.BucketDistribution.httpRequestDuration,
-    labels = Seq("method", "path", "status", "endpoint", "server")
+    labels = Seq("method", "path", "status", "route", "server")
   )
 
   private val KnownMethods = Set(
@@ -34,9 +34,9 @@ object TimingInterceptor:
   )
   private def methodLabel(m: String) = if KnownMethods.contains(m) then m else "_OTHER"
 
-  // Websocket handshakes are labelled WEBSOCKET. An endpoint that accepts
+  // Websocket handshakes are labelled WEBSOCKET. A route that accepts
   // any method has no label of its own: its requests are labelled by method.
-  private def endpointLabel(accept: Accept): Option[String] = accept match
+  private def routeLabel(accept: Accept): Option[String] = accept match
     case Accept.Method(m) => Some(methodLabel(m))
     case Accept.Websocket => Some("WEBSOCKET")
     case Accept.AnyMethod => None
@@ -46,14 +46,14 @@ object TimingInterceptor:
 class TimingInterceptor(server: String = "main") extends Interceptor:
   import TimingInterceptor.*
 
-  // pre-populate the histogram with all endpoints, so that we have metrics for
+  // pre-populate the histogram with all routes, so that we have metrics for
   // them even if they haven't been hit yet
-  override def onStartup(endpoints: Seq[Endpoint]): Unit =
-    for ep <- endpoints do
-      for accept <- ep.accepts; label <- endpointLabel(accept) do
-        histogram(label, ep.path, "200", ep.meta.function, server)
+  override def onStartup(routes: Seq[Route]): Unit =
+    for route <- routes do
+      for accept <- route.accepts; label <- routeLabel(accept) do
+        histogram(label, route.path, "200", route.meta.function, server)
 
-  def intercept(request: Request, endpoint: Endpoint, next: Request => RawResponse): RawResponse =
+  def intercept(request: Request, route: Route, next: Request => RawResponse): RawResponse =
     val t0 = System.nanoTime()
     val response = next(request)
 
@@ -68,9 +68,9 @@ class TimingInterceptor(server: String = "main") extends Interceptor:
                 val delta = (System.nanoTime() - t0) / 1E9
                 histogram(
                   requestLabel(request),
-                  endpoint.path,
+                  route.path,
                   r.status.toString(),
-                  endpoint.meta.function,
+                  route.meta.function,
                   server
                 ).observe(delta)
             def contentLength: Option[Long] = r.data.contentLength
@@ -80,9 +80,9 @@ class TimingInterceptor(server: String = "main") extends Interceptor:
         val delta = (System.nanoTime() - t0) / 1E9
         histogram(
           requestLabel(request),
-          endpoint.path,
+          route.path,
           "101",
-          endpoint.meta.function,
+          route.meta.function,
           server
         ).observe(delta)
         ws
@@ -120,7 +120,7 @@ case class RateLimiter(
     .expireAfterAccess(java.time.Duration.of(reqsPer, unitOfTime))
     .build[String, TokenBucket]()
 
-  override def intercept(request: Request, endpoint: Endpoint, next: Request => RawResponse): RawResponse =
+  override def intercept(request: Request, route: Route, next: Request => RawResponse): RawResponse =
     val clientId = request.remoteIp.getHostAddress()
     val bucket = cache.get(clientId, _ => new TokenBucket(reqsPer, 0L))
     if bucket.tryConsume() then

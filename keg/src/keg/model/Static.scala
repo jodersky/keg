@@ -167,10 +167,10 @@ object Static:
 
   /** Serve an asset from a directory, based on the request path.
     *
-    * This is meant to be used in wildcard endpoints. The asset's path is
+    * This is meant to be used in wildcard routes. The asset's path is
     * composed of the directory and the request's remaining path segments, i.e.
     * the part of the path matched by the wildcard. For example, with a
-    * wildcard endpoint under `/static` and directory `/assets`, a request to
+    * wildcard route under `/static` and directory `/assets`, a request to
     * `/static/css/main.css` serves `/assets/css/main.css`.
     *
     * Paths containing `.` or `..` segments are rejected to prevent path
@@ -181,10 +181,10 @@ object Static:
     *
     * Example:
     * ```scala
-    * // in a wildcard endpoint under /static
+    * // in a wildcard route under /static
     * def assets(req: keg.Request) = keg.Static.directory(req, "/assets")
     *
-    * // in a wildcard endpoint under /files
+    * // in a wildcard route under /files
     * def files(req: keg.Request) = keg.Static.directory(req, "public", from = keg.Static.Filesystem)
     * ```
     *

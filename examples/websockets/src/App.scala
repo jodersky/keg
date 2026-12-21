@@ -48,7 +48,7 @@ def hello(x: String): keg.RawResponse =
 //
 // Keg answers pings, and sends keepalive pings itself to detect and drop
 // connections to peers that stop responding. The timeouts can be set per
-// endpoint with `keg.WsResponse(handler, keg.Ws.Settings(...))`.
+// route with `keg.WsResponse(handler, keg.Ws.Settings(...))`.
 //
 // The following examples show common patterns. Each one is a complete
 // application with tests in the `examples` directory.

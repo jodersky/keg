@@ -1,31 +1,31 @@
 package keg.main
 
-import keg.model.{Request, Response, Endpoint, WsResponse, RawResponse}
+import keg.model.{Request, Response, Route, WsResponse, RawResponse}
 
-/** An interceptor is invoked if a request matches an endpoint, but before the
-  * endpoint's invoke handler is called. It can modify the request,
+/** An interceptor is invoked if a request matches a route, but before the
+  * route's invoke handler is called. It can modify the request,
   * short-circuit the response, or perform other actions.
   *
   * Interceptors can be used to implement functionality that affects all
-  * endpoints *and* which should be opaque to the endpoint handlers themselves.
+  * routes *and* which should be opaque to the route handlers themselves.
   * For example, logging or reporting metrics about requests and responses can
-  * be done in an interceptor, without the endpoint handlers needing to be aware
+  * be done in an interceptor, without the route handlers needing to be aware
   * of it. However, something like authenticating a request and exposing a user
-  * value to the endpoint handler is not a good fit for an interceptor if the
-  * endpoint does something with the user value (in that case, a better fit
+  * value to the route handler is not a good fit for an interceptor if the
+  * route does something with the user value (in that case, a better fit
   * would be to define a custom `FromRequest` which does the authentication)[1].
   *
   * [1]: you *could* do authentication in an interceptor and expose the user
-  * value as a `ScopedValue` or `ThreadLocal` to the endpoint handler, but that
+  * value as a `ScopedValue` or `ThreadLocal` to the route handler, but that
   * is more error prone since it hides the explicit dependency on the user value
-  * from the endpoint.
+  * from the route.
   */
 trait Interceptor:
 
-  /** Handle intercepting a request to an endpoint.
+  /** Handle intercepting a request to a route.
     *
     * The `next` function represents the next step in the processing chain,
-    * which ends up invoking the endpoint's handler. The interceptor can choose
+    * which ends up invoking the route's handler. The interceptor can choose
     * to:
     * - call `next` with the (possibly modified) request
     * - return a custom response without calling `next`
@@ -39,15 +39,15 @@ trait Interceptor:
     */
   def intercept(
     request: Request,
-    endpoint: Endpoint,
+    route: Route,
     next: Request => RawResponse
   ): RawResponse
 
-  /** Additional endpoints defined by this interceptor. */
-  def endpoints: Seq[Endpoint] = Seq.empty
+  /** Additional routes defined by this interceptor. */
+  def routes: Seq[Route] = Seq.empty
 
   /** Hook called when the server starts up. */
-  def onStartup(endpoints: Seq[Endpoint]): Unit = ()
+  def onStartup(routes: Seq[Route]): Unit = ()
 
 object Interceptor:
 
@@ -56,12 +56,12 @@ object Interceptor:
     */
   def compose(
     interceptors: Seq[Interceptor]
-  ): (Request, Endpoint, Request => RawResponse) => RawResponse =
-    var fn: (Request, Endpoint, Request => RawResponse) => RawResponse = (req, _, invoke) => invoke(req)
+  ): (Request, Route, Request => RawResponse) => RawResponse =
+    var fn: (Request, Route, Request => RawResponse) => RawResponse = (req, _, invoke) => invoke(req)
 
     for interceptor <- interceptors.reverse do
       val previousFn = fn
-      fn = (request: Request, endpoint: Endpoint, invoke: Request => RawResponse) =>
-        interceptor.intercept(request, endpoint, (req: Request) => previousFn(req, endpoint, invoke))
+      fn = (request: Request, route: Route, invoke: Request => RawResponse) =>
+        interceptor.intercept(request, route, (req: Request) => previousFn(req, route, invoke))
 
     fn

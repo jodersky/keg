@@ -1,34 +1,34 @@
 package keg.main
 
-import keg.model.{Accept, Endpoint}
+import keg.model.{Accept, Route}
 import collection.mutable as m
 
-/** A higher-level wrapping of DispatchTrie: the endpoints of a path are
+/** A higher-level wrapping of DispatchTrie: the routes of a path are
   * stored by what they accept.
   */
-class EndpointDispatch:
-  import EndpointDispatch.*
+class RouteDispatch:
+  import RouteDispatch.*
 
-  private val trie = DispatchTrie[m.Map[Accept, AddedEndpoint]]()
+  private val trie = DispatchTrie[m.Map[Accept, AddedRoute]]()
 
-  def add(ep: Endpoint): Unit =
+  def add(ep: Route): Unit =
     val segs = keg.util.Util.splitPath(ep.path)
     val (mmap, params) = trie.getOrElseUpdate(segs, m.Map())
 
-    val value = AddedEndpoint(ep, params)
+    val value = AddedRoute(ep, params)
 
     for accept <- ep.accepts do
       mmap.get(accept) match
         case Some(existing) =>
           val meta = existing.ep.meta
           throw IllegalArgumentException(
-            s"error adding endpoint '/${segs.mkString("/")}' for $accept (${meta}): another endpoint already accepts it at the same path"
+            s"error adding route '/${segs.mkString("/")}' for $accept (${meta}): another route already accepts it at the same path"
           )
         case None =>
           mmap(accept) = value
 
-  /** The endpoint for a request: the endpoint that accepts it exactly, or,
-    * for a request with an HTTP method, the endpoint that accepts any method.
+  /** The route for a request: the route that accepts it exactly, or,
+    * for a request with an HTTP method, the route that accepts any method.
     *
     * @param request what the request is: `Accept.Method` or `Accept.Websocket`
     */
@@ -43,20 +43,20 @@ class EndpointDispatch:
         found.map: ok =>
           LookupResult(ok.ep, ok.paramNames.zip(result.bindings).toMap, result.remainingPathSegments)
 
-  /** Whether an endpoint matches the path, for any method. */
+  /** Whether a route matches the path, for any method. */
   def matchesPath(path: collection.IndexedSeq[String]): Boolean =
     trie.lookup(path).exists(_.value.nonEmpty)
 
-object EndpointDispatch:
+object RouteDispatch:
   // some information such as parameter names can only
-  // be known after and endpoint has been added
-  private class AddedEndpoint(
-    val ep: Endpoint,
+  // be known after and route has been added
+  private class AddedRoute(
+    val ep: Route,
     var paramNames: Seq[String]
   )
 
   case class LookupResult(
-    ep: Endpoint,
+    ep: Route,
     bindings: Map[String, String],
     remainingPathSegments: collection.IndexedSeq[String]
   )

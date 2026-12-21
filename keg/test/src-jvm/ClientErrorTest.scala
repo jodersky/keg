@@ -19,7 +19,7 @@ object ClientErrorTest extends TestSuite:
       config: keg.httpd.ServerConfig = keg.httpd.ServerConfig()
   )(f: Int => Unit): Unit =
     val server = keg.Server(
-      endpoints = Seq(keg.Endpoint("/", Seq(keg.Accept.Method("POST")), invoke = invoke)),
+      routes = Seq(keg.Route("/", Seq(keg.Accept.Method("POST")), invoke = invoke)),
       handleError = renderError,
       listeners = Seq(keg.Listener.Http("::1", 0)),
       config = config

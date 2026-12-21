@@ -1,6 +1,6 @@
 package app
 
-// Keg will automatically serialize the return value of your endpoint to the
+// Keg will automatically serialize the return value of your route to the
 // appropriate content type based on its type. For example, a String will be
 // returned as text, a ujson.Obj will be returned as JSON, and an Array[Byte]
 // will be returned as binary.
@@ -45,7 +45,7 @@ Content-Type: application/octet-stream
 
 // You can also return a `keg.Response` directly if you want more control over
 // the response, such as setting custom headers or status codes. For example,
-// the following endpoint returns a JSON object with a custom status code and
+// the following route returns a JSON object with a custom status code and
 // header:
 
 //snippet:start
@@ -109,7 +109,7 @@ object HashedBlob:
         ujson.Obj("content" -> blob.content),
         headers = Seq("X-Hash" -> blob.content.hashCode.toString)
       )
-// and then we can return `HashedBlob` directly from our endpoint:
+// and then we can return `HashedBlob` directly from our route:
 @keg.get("/blob")
 def hashedBlob() =
   HashedBlob("alice")
@@ -125,7 +125,7 @@ X-Hash: 92903040
 
 // #### Aborting with an error response
 
-// If you want to return an error response from your endpoint, you have two
+// If you want to return an error response from your route, you have two
 // options:
 //
 // - either build a regular `keg.Response` with the desired status code and body
@@ -133,7 +133,7 @@ X-Hash: 92903040
 // - call `keg.abort` with the desired status code and message
 //
 // The former puts you in control of the entire response, while the latter
-// stops the endpoint right away, from anywhere in its code, and leaves the
+// stops the route right away, from anywhere in its code, and leaves the
 // rendering of the error to the server (see the Error handling section).
 //snippet:start
 @keg.get("/check/:x")

@@ -360,7 +360,7 @@ object DispatchTrie2Test extends TestSuite:
       )
 
     test("shared node, different param names per registration"):
-      // the scenario the value type is meant for: several endpoints share one
+      // the scenario the value type is meant for: several routes share one
       // trie node, each with its own spelling of the parameters
       val trie = DispatchTrie[collection.mutable.Map[String, Seq[String]]]()
 

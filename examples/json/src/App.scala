@@ -23,7 +23,7 @@ $ curl http://localhost:8080/echo -d '{"name":"Alice","scores":[1,2,3]}'
 //
 // For typed access, derive `upickle.default.ReadWriter` on a case class. Keg
 // picks up the generated instances automatically — the case class can be used
-// as an endpoint parameter (request parsing) and as a return type (response
+// as a route parameter (request parsing) and as a return type (response
 // serialization) with no additional boilerplate:
 //snippet:start
 case class Item(name: String, count: Int) derives upickle.default.ReadWriter

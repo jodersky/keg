@@ -1,6 +1,6 @@
 package keg.main
 
-import keg.model.Endpoint
+import keg.model.Route
 
 import keg.model.Request
 
@@ -23,8 +23,8 @@ object Reloader extends Interceptor:
       try client.send(message)
       catch case scala.util.control.NonFatal(e) => scribe.debug(s"Failed to notify reload client: $e")
 
-  override val endpoints = Seq(
-    keg.model.Endpoint(
+  override val routes = Seq(
+    keg.model.Route(
       "/__dev_ws",
       Seq(keg.model.Accept.Websocket),
       invoke = (request: keg.model.Request) =>
@@ -46,7 +46,7 @@ object Reloader extends Interceptor:
         )
         r
     ),
-    keg.model.Endpoint(
+    keg.model.Route(
       "/__dev_ws.js",
       Seq(keg.model.Accept.Method("GET")),
       invoke = (request: keg.model.Request) =>
@@ -56,7 +56,7 @@ object Reloader extends Interceptor:
 
   // val script = new String(this.getClass().getResourceAsStream("/reload.js").readAllBytes(), "UTF-8")
 
-  def intercept(request: Request, endpoint: Endpoint, next: Request => RawResponse): RawResponse =
+  def intercept(request: Request, route: Route, next: Request => RawResponse): RawResponse =
     val response = next(request)
     response match
       case r: keg.model.Response[keg.model.Data] => inject(r)

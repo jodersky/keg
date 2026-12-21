@@ -1,6 +1,6 @@
 import utest.*
 import keg.main.Interceptor
-import keg.model.{Data, Endpoint, RawResponse, Request, Response}
+import keg.model.{Data, Route, RawResponse, Request, Response}
 
 object InterceptorTest extends TestSuite:
 
@@ -26,7 +26,7 @@ object InterceptorTest extends TestSuite:
     val events = List.newBuilder[String]
 
     def interceptor(name: String) = new Interceptor:
-      def intercept(request: Request, endpoint: Endpoint, next: Request => RawResponse): RawResponse =
+      def intercept(request: Request, route: Route, next: Request => RawResponse): RawResponse =
         events += s"$name in"
         val response =
           if rejecting.contains(name) then Response[Data]("rejected", 401)
@@ -35,17 +35,17 @@ object InterceptorTest extends TestSuite:
         response
 
     val invoke: Request => RawResponse = _ =>
-      events += "endpoint"
+      events += "route"
       Response[Data]("ok")
 
     val composed = Interceptor.compose(Seq("a", "b", "c").map(interceptor))
-    composed(request, Endpoint("/", invoke = invoke), invoke)
+    composed(request, Route("/", invoke = invoke), invoke)
     events.result()
 
   val tests = Tests:
     test("the first interceptor is the outermost"):
       val events = run()
-      assert(events == List("a in", "b in", "c in", "endpoint", "c out", "b out", "a out"))
+      assert(events == List("a in", "b in", "c in", "route", "c out", "b out", "a out"))
 
     test("an interceptor that responds itself skips only the ones after it"):
       val events = run(rejecting = Some("b"))

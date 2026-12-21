@@ -36,7 +36,7 @@ object DerivationTest extends TestSuite:
 
       assert(app.routes.isEmpty)
 
-    test("simple endpoint derivation"):
+    test("simple route derivation"):
       object app:
         @keg.get("/hello/:name/:suffix/*")
         def hello(name: String, suffix: Int, request: keg.Request): keg.Response[String] =
@@ -45,11 +45,11 @@ object DerivationTest extends TestSuite:
         val routes = keg.routes()
 
       assert(app.routes.length == 1)
-      val ep = app.routes.head.asInstanceOf[keg.Endpoint]
+      val ep = app.routes.head.asInstanceOf[keg.Route]
       assert(ep.path == "/hello/:name/:suffix/*")
       assert(ep.accepts == Seq(keg.Accept.Method("GET")))
 
-      val response = app.routes.head.asInstanceOf[keg.Endpoint].invoke(
+      val response = app.routes.head.asInstanceOf[keg.Route].invoke(
         keg.Request(
           method = "GET",
           target = "/hello/Alice€/42/some/extra/path",
@@ -84,7 +84,7 @@ object DerivationTest extends TestSuite:
 
     test("FromBody"):
       import BodyLastApp.events
-      val ep = BodyLastApp.routes.head.asInstanceOf[keg.Endpoint]
+      val ep = BodyLastApp.routes.head.asInstanceOf[keg.Route]
 
       test("the body parameter is extracted last"):
         events.clear()
@@ -112,7 +112,7 @@ object DerivationTest extends TestSuite:
 
     test("a FromRequest wins over the generic JSON FromBody"):
       val events = collection.mutable.ListBuffer.empty[String]
-      val res = SessionUserApp.routes.head.asInstanceOf[keg.Endpoint].invoke(postRequest("""{"name": "from body"}""", events))
+      val res = SessionUserApp.routes.head.asInstanceOf[keg.Route].invoke(postRequest("""{"name": "from body"}""", events))
       assert(text(res) == "from session")
       assert(events.isEmpty)
 
@@ -177,7 +177,7 @@ object DerivationTest extends TestSuite:
       assert(e2.message == "Not Found")
 
     test("invalid JSON"):
-      def post(ep: keg.Endpoint, body: String) =
+      def post(ep: keg.Route, body: String) =
         assertThrows[keg.HttpException](ep.invoke(postRequest(body, collection.mutable.ListBuffer.empty)))
       val Seq(value, typed) = JsonApp.routes.sortBy(_.path)
 
@@ -227,7 +227,7 @@ object DerivationTest extends TestSuite:
         assert(res.status == 500)
         assert(text(res) == """{"error":"internal error"}""")
 
-/** An endpoint whose body parameter comes first, before a check that may
+/** A route whose body parameter comes first, before a check that may
   * reject the request. */
 object BodyLastApp:
   class Check
@@ -301,7 +301,7 @@ object ContextApp:
 
   val routes = keg.routes()
 
-/** A config trait whose endpoints produce JSON values with a status. */
+/** A config trait whose routes produce JSON values with a status. */
 object replyapi extends keg.derivation.BaseApi with keg.derivation.StandardFroms:
   type Context = Unit
   type Reply = (Int, ujson.Value)

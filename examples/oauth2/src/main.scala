@@ -254,7 +254,7 @@ def serve(
   val clientRepo = ClientRepository(db)
 
   val app = new App(config)
-  val endpoints =
+  val routes =
     UiModule(app, config, db, userInfoRepo, clientRepo).routes ++
     OidcModule(app, config, db, userInfoRepo, clientRepo).routes ++
     AdminModule(app, config, db, userInfoRepo, clientRepo).routes
@@ -273,7 +273,7 @@ def serve(
     )
 
   val server = keg.Server(
-    endpoints = endpoints,
+    routes = routes,
     listeners = Seq(listener),
     secrets = config.server.secrets,
     interceptors = Seq(
@@ -282,12 +282,12 @@ def serve(
   )
 
   val metaServer = keg.Server(
-    endpoints = Seq(
-      keg.model.Endpoint(
+    routes = Seq(
+      keg.model.Route(
         "/health", Seq(keg.Accept.Method("GET")),
         invoke = _ => keg.Response("OK")
       ),
-      keg.model.Endpoint(
+      keg.model.Route(
         "/metrics", Seq(keg.Accept.Method("GET")),
         invoke = _ => keg.Response(ustats.Registry.global)
       ),

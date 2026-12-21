@@ -47,7 +47,7 @@ mvn"io.crashbox::keg-contrib:0.3.0"
 - [Websockets](#websockets)
 - [Cookies, session, and flash data](#cookies-session-and-flash-data)
 - [TLS and mTLS](#tls-and-mtls)
-- [Raw endpoints](#raw-endpoints)
+- [Raw routes](#raw-routes)
 - [Interceptors](#interceptors)
 - [Forms](#forms)
 - [JSON](#json)
@@ -114,9 +114,9 @@ mvn"io.crashbox::keg-contrib:0.3.0"
 
 [include:tls]
 
-### Raw endpoints
+### Raw routes
 
-[include:endpoints]
+[include:routes]
 
 ### Interceptors
 
@@ -202,10 +202,10 @@ The HTTP layer understands two types of responses:
     responses with streamable bodies.
   - web sockets (`WsResponse`)
 
-These are abstracted by a type alias `RawResponse`, which is what an endpoint
+These are abstracted by a type alias `RawResponse`, which is what a route
 must return at the end of the day.
 
-Even though a simple endpoint will always need to return a `Response[Data]`,
+Even though a simple route will always need to return a `Response[Data]`,
 where `Data` encodes something streamable, the response type is completely
 generic `class Response[A]`. The reason for this is ergonomics:
 

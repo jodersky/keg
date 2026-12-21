@@ -55,7 +55,7 @@ object HttpdTest extends TestSuite:
     val ws = client.newWebSocketBuilder().buildAsync(URI.create(s"ws://127.0.0.1:$port/"), l).get(10, TimeUnit.SECONDS)
     (ws, l)
 
-  /** A websocket endpoint; `f` runs in the handler, its result is recorded. */
+  /** A websocket route; `f` runs in the handler, its result is recorded. */
   class WsEndpoint(f: WsConnection => Any):
     val results = new LinkedBlockingQueue[Any]
     val handler: Request => RawResponse = _ =>

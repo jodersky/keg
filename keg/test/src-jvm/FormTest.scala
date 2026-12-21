@@ -2,9 +2,9 @@ import utest.*
 
 object FormTest extends TestSuite:
 
-  def withServer(endpoints: Seq[keg.Endpoint])(fn: String => Unit): Unit =
+  def withServer(routes: Seq[keg.Route])(fn: String => Unit): Unit =
     val server = keg.Server(
-      endpoints = endpoints,
+      routes = routes,
       listeners = Seq(keg.Listener.Http("::1", 0)),
       debugMode = true
     )

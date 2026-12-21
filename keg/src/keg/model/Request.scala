@@ -17,7 +17,7 @@ import scala.concurrent.duration.Duration
   *   The path parameters extracted from the URL. For example, for a route
   *   `/users/:id`, the path parameter `id` would be extracted here.
   * @param remainingPathSegments
-  *   The remaining path segments not matched by the endpoint path. This is only
+  *   The remaining path segments not matched by the route path. This is only
   *   relevant for wildcard routes (e.g. `/files/...`).
   * @param cookies
   *   The cookies sent with the request.
@@ -51,7 +51,7 @@ import scala.concurrent.duration.Duration
   *   builds a request by hand (e.g. in a test) must close it themselves.
   * @param isWebsocket
   *   Whether the request is a websocket handshake, over HTTP/1.1 or HTTP/2.
-  *   Handshakes are routed to the endpoints that list `WEBSOCKET` among their
+  *   Handshakes are routed to the routes that list `WEBSOCKET` among their
   *   methods (e.g. with `@keg.websocket`).
   */
 case class Request(

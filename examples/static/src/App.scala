@@ -29,7 +29,7 @@ $ curl http://localhost:8080/
 // #### Directories
 //
 // `Static.directory` serves assets from a directory, using the part of the
-// request path matched by a wildcard endpoint. Here, a request to
+// request path matched by a wildcard route. Here, a request to
 // `/static/main.css` serves the classpath resource `/assets/main.css`:
 //snippet:start
 @keg.get("/static/*")

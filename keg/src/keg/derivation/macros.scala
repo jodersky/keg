@@ -17,13 +17,13 @@ def routesImpl()(using q: Quotes) =
   val eps = for
     m <- container.symbol.declaredMethods
     annot <- m.annotations
-    if annot.tpe <:< TypeRepr.of[keg.derivation.BaseApi#request]
+    if annot.tpe <:< TypeRepr.of[keg.derivation.BaseApi#route]
   yield
-    endpointImpl(m, annot)
+    routeImpl(m, annot)
 
   Expr.ofSeq(eps)
 
-/** Generate an endpoint for the given method.
+/** Generate a route for the given method.
   *
   * Assuming the method is defined as:
   *
@@ -57,10 +57,10 @@ def routesImpl()(using q: Quotes) =
   * A parameter extracted by a `FromBody` (a `FromRequest` that reads the
   * body) is extracted last, whatever its position; at most one is allowed.
   */
-def endpointImpl(using qctx: Quotes)(
+def routeImpl(using qctx: Quotes)(
   method: qctx.reflect.Symbol,
   annot: qctx.reflect.Term,
-): Expr[keg.model.Endpoint] =
+): Expr[keg.model.Route] =
   import qctx.reflect.*
 
   val prefix: Ref = annot.tpe match
@@ -256,11 +256,11 @@ def endpointImpl(using qctx: Quotes)(
   ).asExprOf[keg.model.Request => keg.model.RawResponse]
 
   '{
-    keg.model.Endpoint(
+    keg.model.Route(
       path = ${Expr(path)},
-      accepts = ${annot.asExprOf[keg.derivation.BaseApi#request]}.accepts,
+      accepts = ${annot.asExprOf[keg.derivation.BaseApi#route]}.accepts,
       invoke = ${invokeFunc},
-      meta = keg.model.EndpointMeta(
+      meta = keg.model.RouteMeta(
         file = ${Expr(method.pos.get.sourceFile.path)},
         line = ${Expr(method.pos.get.startLine + 1)},
         column = ${Expr(method.pos.get.startColumn + 1)},

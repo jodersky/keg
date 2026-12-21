@@ -70,7 +70,7 @@ mvn"io.crashbox::keg-contrib:0.3.0"
 - [Websockets](#websockets)
 - [Cookies, session, and flash data](#cookies-session-and-flash-data)
 - [TLS and mTLS](#tls-and-mtls)
-- [Raw endpoints](#raw-endpoints)
+- [Raw routes](#raw-routes)
 - [Interceptors](#interceptors)
 - [Forms](#forms)
 - [JSON](#json)
@@ -96,7 +96,7 @@ def echo(req: keg.Request) =
 
 // use the keg.routes() macro to collect all annotated methods into a set of
 // routes
-val routes: Seq[keg.Endpoint] = keg.routes()
+val routes: Seq[keg.Route] = keg.routes()
 
 // finally, create a server from the routes
 val server: keg.Server = keg.Server(routes)
@@ -185,11 +185,11 @@ $ curl "http://localhost:8080/delete" -X DELETE
 This is a DELETE request
 ```
 
-However, you can also use the more general `@keg.request` annotation to
+However, you can also use the more general `@keg.route` annotation to
 specify the path and the requests it accepts directly
 
 ```scala
-@keg.request(
+@keg.route(
   "/generic",
   accepts = Seq(keg.Accept.Method("GET"), keg.Accept.Method("POST"), keg.Accept.Method("custommethod"))
 )
@@ -254,7 +254,7 @@ object UserId:
         Right(UserId(segment))
       else
         Left(keg.Response("User ID must start with 'abc'", 400))
-// and then we can use `UserId` as a parameter type in our endpoint:
+// and then we can use `UserId` as a parameter type in our route:
 @keg.get("/users/:id")
 def getUser(id: UserId) =
   s"User ID: ${id.value}"
@@ -275,7 +275,7 @@ User ID must start with 'abc'
 #### Wildcard parameters
 
 You can also define wildcard parameters that match the rest of the path using
-`*`. For example, the following endpoint will match any path that starts with
+`*`. For example, the following route will match any path that starts with
 `/files/`:
 
 ```scala
@@ -378,7 +378,7 @@ received 5 bytes
 
 The `keg.Request` class gives you access to all parts of an HTTP request,
 including headers, query parameters, etc. It's technically enough to
-implement an endpoint, but it's usually more convenient to work with
+implement a route, but it's usually more convenient to work with
 higher-level abstractions that do validation and parsing for you.
 
 Keg has built-in support for parsing many common types, including:
@@ -441,7 +441,7 @@ $ curl "http://localhost:8080/json-any" -d "[1, 2, 3]"
 ### Returning responses
 
 
-Keg will automatically serialize the return value of your endpoint to the
+Keg will automatically serialize the return value of your route to the
 appropriate content type based on its type. For example, a String will be
 returned as text, a ujson.Obj will be returned as JSON, and an Array[Byte]
 will be returned as binary.
@@ -492,7 +492,7 @@ Content-Type: application/octet-stream
 
 You can also return a `keg.Response` directly if you want more control over
 the response, such as setting custom headers or status codes. For example,
-the following endpoint returns a JSON object with a custom status code and
+the following route returns a JSON object with a custom status code and
 header:
 
 
@@ -561,7 +561,7 @@ object HashedBlob:
         ujson.Obj("content" -> blob.content),
         headers = Seq("X-Hash" -> blob.content.hashCode.toString)
       )
-// and then we can return `HashedBlob` directly from our endpoint:
+// and then we can return `HashedBlob` directly from our route:
 @keg.get("/blob")
 def hashedBlob() =
   HashedBlob("alice")
@@ -578,7 +578,7 @@ X-Hash: 92903040
 
 #### Aborting with an error response
 
-If you want to return an error response from your endpoint, you have two
+If you want to return an error response from your route, you have two
 options:
 
 - either build a regular `keg.Response` with the desired status code and body
@@ -586,7 +586,7 @@ options:
 - call `keg.abort` with the desired status code and message
 
 The former puts you in control of the entire response, while the latter
-stops the endpoint right away, from anywhere in its code, and leaves the
+stops the route right away, from anywhere in its code, and leaves the
 rendering of the error to the server (see the Error handling section).
 
 ```scala
@@ -625,7 +625,7 @@ in a single object that extends `keg.derivation.Api`. Because `FromRequest`
 is path-dependent on that object, instances defined inside it are scoped to
 it and do not require touching the types' companion objects.
 
-Endpoints are then annotated with `@app.get` / `@app.post` (instead of the
+Routes are then annotated with `@app.get` / `@app.post` (instead of the
 global `@keg.get` / `@keg.post`) so the macro looks up `FromRequest`
 instances in the right scope.
 
@@ -666,8 +666,8 @@ once, in `wrap`, before any parameter is extracted, and passed to all the
 trait's `FromRequest`s. This is the place for work that several parameters
 depend on, such as looking up the session of a request: the parameters then
 read what they need from the context instead of each repeating the lookup.
-(`wrap` runs around each endpoint of the trait: `next` extracts the
-parameters, calls the endpoint, and converts its return value.)
+(`wrap` runs around each route of the trait: `next` extracts the
+parameters, calls the route, and converts its return value.)
 
 `keg.Api` has no context (it is `Unit`), so a trait with a context mixes in
 the standard traits itself: `StandardFroms` for the built-in parameter
@@ -725,20 +725,20 @@ Not logged in
 
 #### A reply type
 
-So far, endpoints returned values that keg knows how to turn into a
+So far, routes returned values that keg knows how to turn into a
 response, such as strings, through `ToResponse` instances. These instances
 come from `RawReplies`, and each produces a response on its own.
 
 Sometimes all responses of a part of your application should have something
 in common: a JSON API whose responses all use the same envelope, or HTML
 pages which all share the same layout. A config trait can then define its
-own *reply type*: what its endpoints produce, before `wrap` turns it into a
+own *reply type*: what its routes produce, before `wrap` turns it into a
 response. The trait's `ToResponse` instances produce a reply, and `wrap`
 renders every reply, in one place.
 
 Here, each reply of an API is a status and a JSON payload, which `wrap` puts
 in an envelope: `{"data": ...}` for a success, and `{"error": ...}` for an
-error. The trait leaves out `RawReplies`, so its endpoints can only return
+error. The trait leaves out `RawReplies`, so its routes can only return
 what its own instances accept, and no response escapes the envelope.
 
 ```scala
@@ -787,7 +787,7 @@ $ curl "http://localhost:8080/books/abc"
 {"error":"Invalid integer in path"}
 ```
 
-Since the trait has no `ToResponse` for anything else, an endpoint returning
+Since the trait has no `ToResponse` for anything else, a route returning
 something else doesn't compile. For example, a plain `keg.Response` would
 bypass the envelope, so it is rejected:
 
@@ -939,8 +939,8 @@ No such user
 #### Aborting
 
 Returning a response works well when the error is the only thing the
-endpoint has to decide. But often, the error turns up halfway through the
-endpoint's code, or deep down in a helper function. Instead of passing it
+route has to decide. But often, the error turns up halfway through the
+route's code, or deep down in a helper function. Instead of passing it
 back up, you can *abort* the request with `keg.abort`, from anywhere:
 
 ```scala
@@ -1024,7 +1024,7 @@ example, a JSON API should answer with JSON errors, while the rest of the
 site answers with HTML pages.
 
 Remember that a configuration trait (see "Configuration traits" above)
-decides how its endpoints are called. Its `wrap` method runs around each of
+decides how its routes are called. Its `wrap` method runs around each of
 them, so it can catch their errors, before they reach the server's error
 handler:
 
@@ -1143,7 +1143,7 @@ connection has ended and tells you how.
 
 Keg answers pings, and sends keepalive pings itself to detect and drop
 connections to peers that stop responding. The timeouts can be set per
-endpoint with `keg.WsResponse(handler, keg.Ws.Settings(...))`.
+route with `keg.WsResponse(handler, keg.Ws.Settings(...))`.
 
 The following examples show common patterns. Each one is a complete
 application with tests in the `examples` directory.
@@ -1234,7 +1234,7 @@ def chat(roomName: String, user: String): keg.WsResponse = keg.WsResponse: ws =>
     writer.join()
     r.broadcast(s"* $user left")
 
-// Server-side code can broadcast too, for example from a regular HTTP endpoint.
+// Server-side code can broadcast too, for example from a regular HTTP route.
 @keg.post("/chat/:roomName")
 def announce(roomName: String, req: keg.Request): String =
   room(roomName).broadcast(s"* announcement: ${req.text()}")
@@ -1329,7 +1329,7 @@ drops the connection. The handler then sees `Closed` with code 1006
 (Abnormal), like for any other connection that ends without a close
 handshake.
 
-Both durations can be set per endpoint with `keg.Ws.Settings`. Shorter
+Both durations can be set per route with `keg.Ws.Settings`. Shorter
 values detect dead clients sooner, at the cost of more traffic.
 
 Full source and tests: [examples/wsheartbeat](examples/wsheartbeat)
@@ -1677,7 +1677,7 @@ val serverWithClientAuth = keg.Server(
   )
 )
 
-// You can then access the client certificate in your endpoints.
+// You can then access the client certificate in your routes.
 @keg.get("/whoami")
 def whoami(req: keg.Request) =
   req.clientCertificate match
@@ -1699,43 +1699,43 @@ Your client certificate subject is: CN=client
 
 
 
-### Raw endpoints
+### Raw routes
 
 
 Keg is structured as a layered framework. At the very top, you write your
 application code by annotating methods with `@keg.get`, `@keg.post`, etc.
 This is the most convenient way to write your application, but isn't what's
 actually happening under the hood. Keg actually uses a different
-representation for your endpoints. The annotations are just a thin layer that
+representation for your routes. The annotations are just a thin layer that
 generates the underlying data structures for you.
 
 If you want more control, you can skip the annotations and write the
 underlying data structures directly. This is more verbose, but can be useful
 for quickly writing a simple server or advanced use cases, such as building
-endpoints programmatically.
+routes programmatically.
 
 
 ```scala
 val routes = Seq(
-  keg.Endpoint(
+  keg.Route(
     path = "/",
     accepts = Seq(keg.Accept.Method("GET")),
     invoke = _ =>
       keg.Response("Hello, World!", 200)
   ),
-  keg.Endpoint(
+  keg.Route(
     path = "/echo",
     accepts = Seq(keg.Accept.Method("POST")),
     invoke = req =>
       val body = req.text()
       keg.Response(s"Echo: $body", 200)
   ),
-  keg.Endpoint(
+  keg.Route(
     path = "/fail",
     invoke = _ =>
       throw RuntimeException("something went wrong")
   ),
-  keg.Endpoint(
+  keg.Route(
     path = "/*",
     invoke = (req) =>
       keg.Response("Custom 404 Not Found", 404)
@@ -1758,7 +1758,7 @@ val server = keg.Server(
 
 
 An *interceptor* is a component that sits between the server and your
-endpoint handlers. It is called for every request that matches an endpoint,
+route handlers. It is called for every request that matches a route,
 and can:
 - perform side effects before or after calling the handler, or once the
   response has been sent (e.g. logging)
@@ -1767,7 +1767,7 @@ and can:
 - short-circuit the request and return a response directly (e.g. auth checks)
 
 Interceptors are a good fit for cross-cutting concerns that are *opaque* to
-the endpoint handlers — things they don't need to know about, such as
+the route handlers — things they don't need to know about, such as
 logging, metrics or compression. For concerns that the handler *does* need to
 know about (e.g. the currently logged-in user), prefer a custom `FromRequest`
 instance instead.
@@ -1788,7 +1788,7 @@ request failed (e.g. the client went away), and is told which. (Use
 object LoggingInterceptor extends keg.Interceptor:
   def intercept(
     request: keg.Request,
-    endpoint: keg.Endpoint,
+    route: keg.Route,
     next: keg.Request => keg.RawResponse
   ): keg.RawResponse =
     val start = System.nanoTime()
@@ -1816,7 +1816,7 @@ import java.util.zip.{GZIPInputStream, GZIPOutputStream}
 object GzipInterceptor extends keg.Interceptor:
   def intercept(
     request: keg.Request,
-    endpoint: keg.Endpoint,
+    route: keg.Route,
     next: keg.Request => keg.RawResponse
   ): keg.RawResponse =
     // Decompress request body if Content-Encoding: gzip. The server limits
@@ -1886,7 +1886,7 @@ header:
 case class ApiKeyInterceptor(validKey: String) extends keg.Interceptor:
   def intercept(
     request: keg.Request,
-    endpoint: keg.Endpoint,
+    route: keg.Route,
     next: keg.Request => keg.RawResponse
   ): keg.RawResponse =
     request.headers.get("x-api-key") match
@@ -2026,7 +2026,7 @@ $ curl http://localhost:8080/echo -d '{"name":"Alice","scores":[1,2,3]}'
 
 For typed access, derive `upickle.default.ReadWriter` on a case class. Keg
 picks up the generated instances automatically — the case class can be used
-as an endpoint parameter (request parsing) and as a return type (response
+as a route parameter (request parsing) and as a return type (response
 serialization) with no additional boilerplate:
 
 ```scala
@@ -2087,7 +2087,7 @@ $ curl http://localhost:8080/
 #### Directories
 
 `Static.directory` serves assets from a directory, using the part of the
-request path matched by a wildcard endpoint. Here, a request to
+request path matched by a wildcard route. Here, a request to
 `/static/main.css` serves the classpath resource `/assets/main.css`:
 
 ```scala
@@ -2208,10 +2208,10 @@ The HTTP layer understands two types of responses:
     responses with streamable bodies.
   - web sockets (`WsResponse`)
 
-These are abstracted by a type alias `RawResponse`, which is what an endpoint
+These are abstracted by a type alias `RawResponse`, which is what a route
 must return at the end of the day.
 
-Even though a simple endpoint will always need to return a `Response[Data]`,
+Even though a simple route will always need to return a `Response[Data]`,
 where `Data` encodes something streamable, the response type is completely
 generic `class Response[A]`. The reason for this is ergonomics:
 

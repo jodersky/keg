@@ -23,7 +23,7 @@ package keg.model
   *
   * ```scala
   * val start = System.nanoTime()
-  * req.scope.onClose(outcome => metrics.record(endpoint, System.nanoTime() - start, outcome))
+  * req.scope.onClose(outcome => metrics.record(route, System.nanoTime() - start, outcome))
   * next(req)
   * ```
   *

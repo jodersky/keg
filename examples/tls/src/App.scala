@@ -46,7 +46,7 @@ val serverWithClientAuth = keg.Server(
   )
 )
 
-// You can then access the client certificate in your endpoints.
+// You can then access the client certificate in your routes.
 @keg.get("/whoami")
 def whoami(req: keg.Request) =
   req.clientCertificate match

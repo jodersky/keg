@@ -3,7 +3,7 @@ package keg.model
 import scala.Conversion.into
 
 // Design note: why make Response[A] generic but require Response[Data] in
-// endpoints, instead of making the data field of a response always be of type
+// routes, instead of making the data field of a response always be of type
 // Data?
 //
 // The reason is a mix of ergonomics and avoiding code duplication. At the end

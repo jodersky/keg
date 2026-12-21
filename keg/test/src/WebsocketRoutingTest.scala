@@ -3,7 +3,7 @@ import java.nio.charset.StandardCharsets.US_ASCII
 import java.util.concurrent.ConcurrentLinkedQueue
 import keg.Accept
 
-/** Websocket handshakes are routed to the endpoints that accept
+/** Websocket handshakes are routed to the routes that accept
   * `Accept.Websocket`, and other requests never are.
   */
 object WebsocketRoutingTest extends TestSuite:
@@ -15,15 +15,15 @@ object WebsocketRoutingTest extends TestSuite:
     "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="
   )
 
-  /** A server with the given endpoints, each recording its name and the
+  /** A server with the given routes, each recording its name and the
     * request when it runs.
     */
-  class App(endpoints: (String, Seq[Accept], String)*):
+  class App(routes: (String, Seq[Accept], String)*):
     val calls = ConcurrentLinkedQueue[(String, keg.Request)]()
 
     private val server = keg.Server(
-      endpoints = endpoints.map: (path, accepts, name) =>
-        keg.Endpoint(
+      routes = routes.map: (path, accepts, name) =>
+        keg.Route(
           path,
           accepts,
           invoke = req =>
@@ -35,7 +35,7 @@ object WebsocketRoutingTest extends TestSuite:
       debugMode = false
     )
 
-    /** Send a request, and return its status and the endpoints that ran. */
+    /** Send a request, and return its status and the routes that ran. */
     def send(requestLine: String, headers: String*): (Int, Seq[String]) =
       calls.clear()
       val socket = java.net.Socket("127.0.0.1", server.serverPort())
@@ -67,11 +67,11 @@ object WebsocketRoutingTest extends TestSuite:
         assert(req.method == "GET")
         assert(req.isWebsocket)
 
-    test("a plain request to a websocket endpoint is answered 405, without running it"):
+    test("a plain request to a websocket route is answered 405, without running it"):
       App(("/ws", Seq(Accept.Websocket), "socket")): app =>
         assert(app.send("GET /ws HTTP/1.1") == (405, Seq()))
 
-    test("a handshake to a path without a websocket endpoint is answered 405"):
+    test("a handshake to a path without a websocket route is answered 405"):
       App(("/page", Seq(Accept.Method("GET")), "page")): app =>
         assert(app.send("GET /page HTTP/1.1", handshake*) == (405, Seq()))
 
@@ -84,7 +84,7 @@ object WebsocketRoutingTest extends TestSuite:
         assert(app.send("POST /any HTTP/1.1", "Content-Length: 0") == (200, Seq("any")))
         assert(app.send("GET /any HTTP/1.1", handshake*) == (405, Seq()))
 
-    test("an endpoint can accept both"):
+    test("a route can accept both"):
       App(("/both", Seq(Accept.AnyMethod, Accept.Websocket), "both")): app =>
         assert(app.send("GET /both HTTP/1.1") == (200, Seq("both")))
         assert(app.send("GET /both HTTP/1.1", handshake*) == (101, Seq("both")))

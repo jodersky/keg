@@ -81,7 +81,7 @@ def chat(roomName: String, user: String): keg.WsResponse = keg.WsResponse: ws =>
     writer.join()
     r.broadcast(s"* $user left")
 
-// Server-side code can broadcast too, for example from a regular HTTP endpoint.
+// Server-side code can broadcast too, for example from a regular HTTP route.
 @keg.post("/chat/:roomName")
 def announce(roomName: String, req: keg.Request): String =
   room(roomName).broadcast(s"* announcement: ${req.text()}")

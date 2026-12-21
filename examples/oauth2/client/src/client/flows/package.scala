@@ -44,7 +44,7 @@ def authorizationCodeFlow(
   val ok = keg.Response("You may close this window.", 200)
   val failure = keg.Response("You may close this window.", 200)
 
-  val ep = keg.model.Endpoint(
+  val ep = keg.model.Route(
     callback, Seq(keg.Accept.Method("GET")),
     invoke = req =>
       try
@@ -100,7 +100,7 @@ def authorizationCodeFlow(
   )
 
   val server = keg.Server(
-    endpoints = Seq(ep),
+    routes = Seq(ep),
     listeners = Seq(keg.Listener.Http("::", port))
   )
 

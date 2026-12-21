@@ -28,7 +28,7 @@ object bodyLimitApp extends keg.Api:
 
   val routes = keg.routes()
 
-/** A config object with small limits, for some endpoints only. */
+/** A config object with small limits, for some routes only. */
 object smallLimits extends keg.Api:
   override def limits = keg.BodyLimits(maxBodySize = 10, maxFormSize = 200, maxUploadSize = 30)
 
@@ -44,7 +44,7 @@ object smallLimits extends keg.Api:
   @smallLimits.post("/small/upload")
   def upload(data: keg.UploadFormData) = data.files.items.size.toString
 
-  // the same endpoint with the default limits
+  // the same route with the default limits
   @bodyLimitApp.post("/default/stream")
   def defaultStream(body: java.io.InputStream) = body.readAllBytes().length.toString
 

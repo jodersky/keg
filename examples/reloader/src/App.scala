@@ -17,8 +17,8 @@ def index() =
     )
   )
 
-val endpoints = Seq(
-  keg.Endpoint(
+val routes = Seq(
+  keg.Route(
     path = "/",
     invoke = _ => keg.Response(index(), 200)
   )
@@ -26,7 +26,7 @@ val endpoints = Seq(
 
 // reloading only works in debug mode, and when an `<!DOCTYPE html>` tag is detected in
 // the response
-val server = keg.Server(endpoints, debugMode = true)
+val server = keg.Server(routes, debugMode = true)
 
 @main
 def main() =

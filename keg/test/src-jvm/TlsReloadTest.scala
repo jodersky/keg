@@ -64,8 +64,8 @@ object TlsReloadTest extends TestSuite:
     os.copy(srv1Cert, liveCert)
 
     val server = keg.Server(
-      endpoints = Seq(
-        keg.Endpoint(
+      routes = Seq(
+        keg.Route(
           "/ping", Seq(keg.Accept.Method("GET")),
           invoke = _ => keg.Response("pong")
         )

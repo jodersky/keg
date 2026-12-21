@@ -119,7 +119,7 @@ class DispatchTrie[A]:
           case Some(l) =>
             // Note about nParams: since we're backtracking we drop potentially
             // extra params. This isn't strictly necessary since in practice
-            // we'll zip with endpoint params anyway (so extras don't really do
+            // we'll zip with route params anyway (so extras don't really do
             // any harm), however out of hygiene we still drop them here.
             return Some(
               DispatchLookup(

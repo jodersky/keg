@@ -4,19 +4,19 @@ object ServerTest extends TestSuite:
 
   val tests = Tests:
     test("basic"):
-      val endpoints = Seq(
-        keg.Endpoint(
+      val routes = Seq(
+        keg.Route(
           "/hello", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             keg.Response(
               "Hello, World!"
             ),
-          meta = keg.EndpointMeta()
+          meta = keg.RouteMeta()
         )
       )
 
       val server = keg.Server(
-        endpoints = endpoints,
+        routes = routes,
         listeners = Seq(keg.Listener.Http("::1", 8081)),
       )
       server.start()
@@ -29,7 +29,7 @@ object ServerTest extends TestSuite:
 
     test("not found"):
       val server = keg.Server(
-        endpoints = Seq(),
+        routes = Seq(),
         listeners = Seq(keg.Listener.Http("::1", 8081)),
       )
       server.start()
@@ -40,18 +40,18 @@ object ServerTest extends TestSuite:
         server.stop()
 
     test("method not allowed"):
-      val endpoints = Seq(
-        keg.Endpoint(
+      val routes = Seq(
+        keg.Route(
           "/hello", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             keg.Response(
               "Hello, World!",
             ),
-          meta = keg.EndpointMeta()
+          meta = keg.RouteMeta()
         )
       )
       val server = keg.Server(
-        endpoints = endpoints,
+        routes = routes,
         listeners = Seq(keg.Listener.Http("::1", 8081)),
       )
       server.start()
@@ -61,30 +61,30 @@ object ServerTest extends TestSuite:
       finally
         server.stop()
 
-    test("multiple endpoints"):
-      val endpoints = Seq(
-        keg.Endpoint(
+    test("multiple routes"):
+      val routes = Seq(
+        keg.Route(
           "/hello", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             keg.Response("Hello, World!"),
-          meta = keg.EndpointMeta()
+          meta = keg.RouteMeta()
         ),
-        keg.Endpoint(
+        keg.Route(
           "/goodbye", Seq(keg.Accept.Method("GET")),
           invoke = (req: keg.Request) =>
             keg.Response("Goodbye, World!"),
-          meta = keg.EndpointMeta()
+          meta = keg.RouteMeta()
         ),
-        keg.Endpoint(
+        keg.Route(
           "/all-methods", Seq(keg.Accept.Method("GET"), keg.Accept.Method("POST"), keg.Accept.Method("PUT"), keg.Accept.Method("DELETE"), keg.Accept.Method("PATCH")),
           invoke = (req: keg.Request) =>
             keg.Response(s"Hello via ${req.method}!"),
-          meta = keg.EndpointMeta()
+          meta = keg.RouteMeta()
         )
       )
 
       val server = keg.Server(
-        endpoints = endpoints,
+        routes = routes,
         listeners = Seq(keg.Listener.Http("::1", 8081)),
       )
       server.start()

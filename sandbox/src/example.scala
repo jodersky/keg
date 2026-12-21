@@ -114,7 +114,7 @@
 
 // //   override def intercept(
 // //     request: keg.model.Request,
-// //     endpoint: keg.model.Endpoint,
+// //     route: keg.model.Route,
 // //     next: keg.model.Request => (keg.model.Response | keg.model.WsResponse)
 // //   ): keg.model.Response | keg.model.WsResponse =
 // //     println(s"Intercepting request to ${request.path}")
@@ -130,7 +130,7 @@
 
 // // @main def runExampleServer(): Unit =
 // //   println("Starting example server on http://localhost:8080")
-// //   val server = keg.main.Server(routes.endpoints, debugMode = true, interceptors = Seq(icept))
+// //   val server = keg.main.Server(routes.routes, debugMode = true, interceptors = Seq(icept))
 // //   server.start()
 
 // //   // while true do
@@ -161,7 +161,7 @@
 // // @keg.get("/")
 // // def index() = "hello, world"
 
-// // val plain = keg.Endpoint(
+// // val plain = keg.Route(
 // //   selector = keg.EndpointSelector.Simple("/foo", Seq("GET")),
 // //   invoke = (req: keg.model.Request) => keg.EndpointResult.Success(
 // //     keg.Response(
@@ -178,7 +178,7 @@
 // //   // val cert = java.nio.file.Files.readString(java.nio.file.Paths.get("cert.pem"))
 
 // //   val server = keg.Server(
-// //     routes.endpoints ++ Seq(plain),
+// //     routes.routes ++ Seq(plain),
 // //     // debugMode = true,
 // //     interceptors = Seq(
 // //       // keg.main.RateLimiter(),

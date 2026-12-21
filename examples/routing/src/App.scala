@@ -35,10 +35,10 @@ $ curl "http://localhost:8080/delete" -X DELETE
 This is a DELETE request
 */
 
-// However, you can also use the more general `@keg.request` annotation to
+// However, you can also use the more general `@keg.route` annotation to
 // specify the path and the requests it accepts directly
 //snippet:start
-@keg.request(
+@keg.route(
   "/generic",
   accepts = Seq(keg.Accept.Method("GET"), keg.Accept.Method("POST"), keg.Accept.Method("custommethod"))
 )
@@ -96,7 +96,7 @@ object UserId:
         Right(UserId(segment))
       else
         Left(keg.Response("User ID must start with 'abc'", 400))
-// and then we can use `UserId` as a parameter type in our endpoint:
+// and then we can use `UserId` as a parameter type in our route:
 @keg.get("/users/:id")
 def getUser(id: UserId) =
   s"User ID: ${id.value}"
@@ -115,7 +115,7 @@ User ID must start with 'abc'
 // #### Wildcard parameters
 //
 // You can also define wildcard parameters that match the rest of the path using
-// `*`. For example, the following endpoint will match any path that starts with
+// `*`. For example, the following route will match any path that starts with
 // `/files/`:
 //snippet:start
 @keg.get("/files/*")
