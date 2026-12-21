@@ -26,7 +26,9 @@ export keg.model.WsConnection
 export keg.main.Server
 export keg.main.Secret
 export keg.main.Interceptor
-export keg.main.Listener
+export keg.httpd.Listener
+export keg.httpd.Tls
+export keg.httpd.ClientAuth
 
 object default extends keg.derivation.Api
 export default.route

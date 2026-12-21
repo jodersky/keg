@@ -19,7 +19,7 @@ object WsTest extends TestSuite:
           keg.RouteMeta()
         )
       ),
-      listeners = Seq(keg.Listener.Http("localhost", 0))
+      listeners = Seq(keg.Listener.Tcp("localhost", 0))
     )
     server.start()
     try f(server.serverPort())

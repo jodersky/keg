@@ -185,9 +185,9 @@
 // //       keg.extras.TimingInterceptor()
 // //     ),
 // //     listeners = Seq(
-// //       keg.Listener.Http("::1", 8000),
-// //       keg.Listener.Http("::1", 8081),
-// //       // keg.Listener.Https("::1", 8443, key, cert)
+// //       keg.Listener.Tcp("::1", 8000),
+// //       keg.Listener.Tcp("::1", 8081),
+// //       // keg.Listener.Tcp("::1", 8443, tls = Some(keg.Tls.Files(key, cert)))
 // //     ),
 // //   )
 

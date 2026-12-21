@@ -101,7 +101,7 @@ def authorizationCodeFlow(
 
   val server = keg.Server(
     routes = Seq(ep),
-    listeners = Seq(keg.Listener.Http("::", port))
+    listeners = Seq(keg.Listener.Tcp("::", port))
   )
 
   try

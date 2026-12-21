@@ -21,7 +21,7 @@ object ClientErrorTest extends TestSuite:
     val server = keg.Server(
       routes = Seq(keg.Route("/", Seq(keg.Accept.Method("POST")), invoke = invoke)),
       handleError = renderError,
-      listeners = Seq(keg.Listener.Http("::1", 0)),
+      listeners = Seq(keg.Listener.Tcp("::1", 0)),
       config = config
     )
     server.start()

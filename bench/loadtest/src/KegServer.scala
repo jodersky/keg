@@ -7,7 +7,7 @@ object KegServer:
     scribe.Logger.root.clearHandlers().withHandler(minimumLevel = Some(scribe.Level.Warn)).replace()
     keg.Server(
       kegapp.routes,
-      listeners = Seq(keg.Listener.Http("::", config.port)),
+      listeners = Seq(keg.Listener.Tcp("::", config.port)),
       debugMode = false,
       // fixed, avoids a warning at startup
       secrets = Seq("bG9hZHRlc3QtbG9hZHRlc3QtbG9hZHRlc3QtbG9hZHRlc3Q=")

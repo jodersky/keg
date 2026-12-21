@@ -3,7 +3,7 @@ import utest.*
 object ExampleTests extends TestSuite:
 
   def withServer[T](server0: keg.Server)(f: String => T): T =
-    val server = server0.copy(listeners = List(keg.Listener.Http("::1", 0)))
+    val server = server0.copy(listeners = List(keg.Listener.Tcp("::1", 0)))
     server.start()
     val port = server.serverPort()
     val res =

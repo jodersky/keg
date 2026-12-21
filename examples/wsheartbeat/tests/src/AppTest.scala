@@ -39,7 +39,7 @@ object AppTest extends TestSuite:
   val echo = app.Echo(keg.Ws.Settings(keepaliveInterval = 100.millis, keepaliveTimeout = 300.millis))
 
   def withServer[T](f: Int => T): T =
-    val server = keg.Server(echo.routes, listeners = List(keg.Listener.Http("localhost", 0)))
+    val server = keg.Server(echo.routes, listeners = List(keg.Listener.Tcp("localhost", 0)))
     server.start()
     try f(server.serverPort())
     finally server.stop()

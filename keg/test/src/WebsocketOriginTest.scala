@@ -21,7 +21,7 @@ object WebsocketOriginTest extends TestSuite:
             else keg.model.Response[keg.model.Data]("not a websocket")
         )
       ),
-      listeners = Seq(keg.Listener.Http("127.0.0.1", 0)),
+      listeners = Seq(keg.Listener.Tcp("127.0.0.1", 0)),
       debugMode = false,
       csrfAllowedOrigins = Set("https://partner.com")
     )

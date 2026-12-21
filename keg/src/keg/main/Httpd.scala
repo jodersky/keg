@@ -80,26 +80,19 @@ private[keg] object Httpd:
       case "transfer-encoding" => // chosen by the server
       case _ => res.header(name, value)
 
-  /** An httpd listener for a keg listener. Reads the key files of HTTPS
-    * listeners.
+  /** The URLs of the listeners as bound by the server: the actual addresses
+    * and ports (e.g. for port 0). Unix domain sockets are shown by their path.
     */
-  def listener(listener: Listener): h.Listener = listener match
-    case Listener.Http(host, port) => h.Listener.Tcp(host, port)
-    case Listener.Https(host, port, key, cert, clientCa) =>
-      h.Listener.Tcp(host, port, tls = Some(Platform.httpdTls(key, cert, clientCa)))
-
-  /** The listeners as bound by the server: the actual addresses and ports
-    * (e.g. for port 0).
-    */
-  def bound(server: h.HttpServer, listeners: Seq[Listener]): Seq[Listener] =
-    server.boundAddresses.zip(listeners).collect:
-      case (address: java.net.InetSocketAddress, listener) =>
-        val host = address.getAddress match
-          case ipv6: java.net.Inet6Address => compactIpv6(ipv6)
-          case other => other.getHostAddress
-        listener match
-          case https: Listener.Https => https.copy(host = host, port = address.getPort)
-          case _ => Listener.Http(host, address.getPort)
+  def urls(server: h.HttpServer, listeners: Seq[h.Listener]): Seq[String] =
+    server.boundAddresses.zip(listeners).map: (address, listener) =>
+      address match
+        case inet: java.net.InetSocketAddress =>
+          val host = inet.getAddress match
+            case ipv6: java.net.Inet6Address => s"[${compactIpv6(ipv6)}]"
+            case other => other.getHostAddress
+          val scheme = if listener.tls.isDefined then "https" else "http"
+          s"$scheme://$host:${inet.getPort}"
+        case unix => s"unix:$unix" + (if listener.tls.isDefined then " (TLS)" else "")
 
   private def compactIpv6(addr: java.net.Inet6Address): String =
     val bytes = addr.getAddress() // 16 bytes, big-endian

@@ -1,30 +1,42 @@
 package keg.main
 
-import java.nio.file.Path
+import scala.jdk.CollectionConverters.*
 
 object Platform:
-
-  def mkSslContext(
-    key: Path,
-    cert: Path,
-    clientCa: Option[Path] = None
-  ): javax.net.ssl.SSLContext =
-    Ssl.mkSslContext(key, cert, clientCa)
 
   /** Start a thread for the httpd transport: virtual on the JVM. */
   def startThread(name: String)(body: => Unit): Thread =
     Thread.ofVirtual().name(name).start(() => body)
 
-  /** TLS settings for an httpd listener. */
-  def httpdTls(key: Path, cert: Path, clientCa: Option[Path]): keg.httpd.Tls =
-    keg.httpd.Tls.Context(
-      Ssl.mkSslContext(key, cert, clientCa),
-      // the application decides what a missing certificate means
-      if clientCa.isDefined then keg.httpd.ClientAuth.Requested else keg.httpd.ClientAuth.Off
-    )
-
+  /** The certificate the client presented, if any. */
   def httpdClientCertificate(req: keg.httpd.Request): Option[keg.model.ClientCertificate] =
-    req.tlsSession().flatMap(Ssl.extractClientCert)
+    req.tlsSession().flatMap(clientCertificate)
+
+  private def clientCertificate(sslSession: javax.net.ssl.SSLSession): Option[keg.model.ClientCertificate] =
+    try
+      val certs = sslSession.getPeerCertificates()
+      if certs == null || certs.isEmpty then None
+      else
+        val x509 = certs.head.asInstanceOf[java.security.cert.X509Certificate]
+        val subjectName = x509.getSubjectX500Principal.getName()
+
+        val altNames =
+          val raw = x509.getSubjectAlternativeNames()
+          if raw == null then Seq.empty
+          else
+            raw.asScala.toSeq.flatMap: entry =>
+              val tpe = entry.get(0).asInstanceOf[Int]
+              val value = entry.get(1).toString
+              val altNameType = tpe match
+                case 1 => Some(keg.model.ClientCertificate.AltNameType.Email)
+                case 2 => Some(keg.model.ClientCertificate.AltNameType.DNS)
+                case 6 => Some(keg.model.ClientCertificate.AltNameType.URI)
+                case 7 => Some(keg.model.ClientCertificate.AltNameType.IP)
+                case _ => Some(keg.model.ClientCertificate.AltNameType.Other)
+              altNameType.map(_ -> value)
+        Some(keg.model.ClientCertificate(subjectName, altNames))
+    catch
+      case _: javax.net.ssl.SSLPeerUnverifiedException => None
 
   /** Open a classpath resource, or null if there is no such resource or it is
     * a directory (whose stream would be a listing of its entries).

@@ -7,7 +7,7 @@ import java.util.concurrent.{CompletableFuture, CompletionStage, ExecutionExcept
 object AppTest extends TestSuite:
 
   def withServer[T](f: Int => T): T =
-    val server = app.server.copy(listeners = List(keg.Listener.Http("localhost", 0)))
+    val server = app.server.copy(listeners = List(keg.Listener.Tcp("localhost", 0)))
     server.start()
     try f(server.serverPort())
     finally server.stop()

@@ -31,7 +31,7 @@ object WebsocketRoutingTest extends TestSuite:
             if req.isWebsocket then keg.WsResponse(_ => ())
             else keg.Response[keg.Data](name)
         ),
-      listeners = Seq(keg.Listener.Http("127.0.0.1", 0)),
+      listeners = Seq(keg.Listener.Tcp("127.0.0.1", 0)),
       debugMode = false
     )
 

@@ -19,8 +19,11 @@ import scala.concurrent.duration.*
   * encrypted (HTTPS).
   */
 enum Listener:
-  /** A TCP socket. Port 0 picks a free port, see [[HttpServer.boundAddresses]]. */
-  case Tcp(host: String, port: Int, backlog: Int = 0, tls: Option[Tls] = None)
+  /** A TCP socket. Port 0 picks a free port, see [[HttpServer.boundAddresses]].
+    * The default host, `::`, accepts connections on all interfaces (over IPv4
+    * too, on a dual-stack system).
+    */
+  case Tcp(host: String = "::", port: Int, backlog: Int = 0, tls: Option[Tls] = None)
 
   /** A Unix domain socket, at `path` in the file system.
     *

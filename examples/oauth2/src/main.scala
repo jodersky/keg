@@ -260,14 +260,16 @@ def serve(
     AdminModule(app, config, db, userInfoRepo, clientRepo).routes
 
   val listener = if config.server.key.isDefined then
-    keg.Listener.Https(
+    keg.Listener.Tcp(
       host = config.server.host,
       port = config.server.port,
-      key = config.server.key.get.toNIO,
-      cert = config.server.cert.get.toNIO
+      tls = Some(keg.Tls.Files(
+        key = config.server.key.get.toNIO,
+        cert = config.server.cert.get.toNIO
+      ))
     )
   else
-    keg.Listener.Http(
+    keg.Listener.Tcp(
       host = config.server.host,
       port = config.server.port,
     )
@@ -293,7 +295,7 @@ def serve(
       ),
     ),
     listeners = Seq(
-      keg.Listener.Http(
+      keg.Listener.Tcp(
         host = config.server.host,
         port = 8081
       )

@@ -3,7 +3,7 @@ import utest.*
 object AppTest extends TestSuite:
 
   def withServer[T](server0: keg.Server)(f: Int => T): T =
-    val server = server0.copy(listeners = List(keg.Listener.Http("::", 0)))
+    val server = server0.copy(listeners = List(keg.Listener.Tcp("::", 0)))
     server.start()
     try f(server.serverPort())
     finally server.stop()

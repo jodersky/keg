@@ -1,7 +1,5 @@
 package keg.main
 
-import java.nio.file.Path
-
 object Platform:
 
   /** Start a thread for the httpd transport. A platform thread: on Scala
@@ -10,10 +8,6 @@ object Platform:
     */
   def startThread(name: String)(body: => Unit): Thread =
     Thread.ofPlatform().name(name).daemon(true).start(() => body)
-
-  /** Scala Native has no TLS implementation (`javax.net.ssl`). */
-  def httpdTls(key: Path, cert: Path, clientCa: Option[Path]): keg.httpd.Tls =
-    throw new UnsupportedOperationException("HTTPS is not supported on this platform")
 
   def httpdClientCertificate(req: keg.httpd.Request): Option[keg.model.ClientCertificate] = None
 

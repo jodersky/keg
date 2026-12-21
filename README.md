@@ -133,9 +133,10 @@ the `listeners` parameter when creating the server.
 val serverWithConfig = keg.Server(
   routes,
   listeners = Seq(
-    keg.Listener.Http("::", 8081),
-    keg.Listener.Http("::1", 8082), // you can even listen on multiple ports!
-    keg.Listener.Https("::", 8443, key = keyPath, cert = certPath) // see the TLS example for more info on HTTPS
+    keg.Listener.Tcp("::", 8081),
+    keg.Listener.Tcp("::1", 8082), // you can even listen on multiple ports!
+    keg.Listener.Unix(java.nio.file.Path.of("app.sock")), // or on a Unix domain socket
+    keg.Listener.Tcp(port = 8443, tls = Some(keg.Tls.Files(keyPath, certPath))) // see the TLS example for more info on HTTPS
   )
 )
 ```
@@ -1631,7 +1632,9 @@ no flash message
 
 
 Support for HTTPS is built in. You just need to provide a certificate and key
-as standard PEM files, and configure the server to listen for HTTPS requests.
+as standard PEM files, and give a listener TLS settings with `keg.Tls.Files`.
+The certificate file can be followed by the intermediate certificates of its
+chain (e.g. a `fullchain.pem`).
 
 ```scala
 @keg.get("/hello")
@@ -1641,11 +1644,12 @@ def hello() =
 val server = keg.Server(
   keg.routes(),
   listeners = Seq(
-    keg.Listener.Https(
-      host = "::",
+    keg.Listener.Tcp(
       port = 8443,
-      key = Path.of("creds/server.key"),
-      cert = Path.of("creds/server.crt")
+      tls = Some(keg.Tls.Files(
+        key = Path.of("creds/server.key"),
+        cert = Path.of("creds/server.crt")
+      ))
     )
   )
 )
@@ -1655,24 +1659,28 @@ val server = keg.Server(
 $ curl "https://localhost:8443/hello" --cacert creds/server-ca.crt
 hello world
 ```
-Changes to files are picked up automatically on each new connection. This
-means that that if a certificate is updated (by an automated process for
+Changes to the files are picked up automatically, for new connections. This
+means that if a certificate is updated (by an automated process for
 example), the new certificate will be seamlessly used and no restart of the
-server is required.
+server is required. If the new files are invalid, e.g. the key doesn't match
+the certificate, the server keeps the previous ones and logs a warning.
 
 It's also possible to use a client certificate for authentication. Add the
-`clientCa` parameter:
+certificates of the authorities you trust for client certificates, and ask
+clients for one with `clientAuth`:
 
 ```scala
 val serverWithClientAuth = keg.Server(
   keg.routes(),
   listeners = Seq(
-    keg.Listener.Https(
-      host = "::",
+    keg.Listener.Tcp(
       port = 8443,
-      key = Path.of("creds/server.key"),
-      cert = Path.of("creds/server.crt"),
-      clientCa = Some(Path.of("creds/client-ca.crt"))
+      tls = Some(keg.Tls.Files(
+        key = Path.of("creds/server.key"),
+        cert = Path.of("creds/server.crt"),
+        clientCas = Seq(Path.of("creds/client-ca.crt")),
+        clientAuth = keg.ClientAuth.Requested
+      ))
     )
   )
 )
@@ -1693,9 +1701,11 @@ Your client certificate subject is: CN=client
 > [!IMPORTANT]
 >
 > **It is up to your application to check for the presence of a client
-> certificate**, keg will still accept requests without a client certificate.
-> It only guarantees that if `request.clientCertificate` is `Some(cert)`
-> that it has been signed by the specified CA and not expired.
+> certificate**: with `ClientAuth.Requested`, keg still accepts requests
+> without a client certificate. It only guarantees that if
+> `request.clientCertificate` is `Some(cert)` that it has been signed by one
+> of the specified CAs and not expired. Use `ClientAuth.Required` to refuse
+> clients without a certificate during the TLS handshake.
 
 
 

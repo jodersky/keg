@@ -7,7 +7,7 @@ object TodoTests extends TestSuite:
   System.setProperty("todohtmx.db", "file::memory:?cache=shared")
 
   def withServer[T](f: String => T): T =
-    val server = todohtmx.Main.server.copy(listeners = List(keg.Listener.Http("::1", 0)))
+    val server = todohtmx.Main.server.copy(listeners = List(keg.Listener.Tcp("::1", 0)))
     server.start()
     val port = server.serverPort()
     try f(s"http://[::1]:$port")

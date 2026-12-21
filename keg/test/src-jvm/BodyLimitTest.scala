@@ -55,7 +55,7 @@ object BodyLimitTest extends TestSuite:
   val limit = keg.BodyLimits().maxBodySize.toInt
 
   def withServer[T](f: Int => T): T =
-    val server = keg.Server(bodyLimitApp.routes ++ smallLimits.routes, listeners = Seq(keg.Listener.Http("localhost", 0)))
+    val server = keg.Server(bodyLimitApp.routes ++ smallLimits.routes, listeners = Seq(keg.Listener.Tcp("localhost", 0)))
     server.start()
     try f(server.serverPort())
     finally server.stop()

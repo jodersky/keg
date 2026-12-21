@@ -5,7 +5,7 @@ object FormTest extends TestSuite:
   def withServer(routes: Seq[keg.Route])(fn: String => Unit): Unit =
     val server = keg.Server(
       routes = routes,
-      listeners = Seq(keg.Listener.Http("::1", 0)),
+      listeners = Seq(keg.Listener.Tcp("::1", 0)),
       debugMode = true
     )
     server.start()

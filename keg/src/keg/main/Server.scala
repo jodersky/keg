@@ -25,10 +25,9 @@ import java.util.concurrent.TimeoutException
   *   (403). The server doesn't log exceptions itself: `handleError` decides.
   *   The default, `Server.defaultHandleError`, logs them. Exceptions for a
   *   client that is gone or too slow never reach it.
-  * @param port
-  *   The port to listen on.
-  * @param host
-  *   The host to bind to.
+  * @param listeners
+  *   The addresses to listen on, with TLS settings for HTTPS. See
+  *   `keg.Listener` and `keg.Tls`.
   * @param secrets
   *   A list of secrets for signing cookies or sessions (not yet implemented).
   *   The first secret is used for signing and verification, others for
@@ -46,7 +45,7 @@ import java.util.concurrent.TimeoutException
 case class Server(
     val routes: Seq[Route],
     handleError: (Request, Throwable) => RawResponse = Server.defaultHandleError,
-    listeners: Seq[Listener] = Seq(Listener.Http("::", 8080)),
+    listeners: Seq[keg.httpd.Listener] = Seq(keg.httpd.Listener.Tcp(port = 8080)),
     debugMode: Boolean = Server.debugFromEnv,
     secrets: Seq[String] = Seq.empty,
     sessionMaxAgeSeconds: Int = 3600,
@@ -198,8 +197,7 @@ case class Server(
 
     response
 
-  // created on start: HTTPS listeners read their key files
-  private lazy val server = keg.httpd.HttpServer(Httpd.handler(handlerFunc), listeners.map(Httpd.listener), config)
+  private lazy val server = keg.httpd.HttpServer(Httpd.handler(handlerFunc), listeners, config)
 
   def start(): Unit =
     if activeInterceptors.nonEmpty then
@@ -212,19 +210,16 @@ case class Server(
     scribe.debug(s"Starting Keg server")
     server.start()
 
-    val listenerInfo = boundListeners.map(_.asUrl).mkString(", ")
+    val listenerInfo = Httpd.urls(server, listeners).mkString(", ")
     if debugMode then
       scribe.warn(s"Keg server in DEBUG mode listening on $listenerInfo")
     else
       scribe.info(s"Keg server listening on $listenerInfo")
 
-  /** The listeners as bound: the actual addresses and ports (e.g. for port 0). */
-  private def boundListeners: Seq[Listener] = Httpd.bound(server, listeners)
-
-  def serverPort() = boundListeners.headOption match
-    case Some(Listener.Http(_, port)) => port
-    case Some(Listener.Https(_, port, _, _, _)) => port
-    case None => throw new Exception("Server is not listening on any ports")
+  /** The port of the first TCP listener, as bound (e.g. for port 0). */
+  def serverPort(): Int =
+    server.boundAddresses.collectFirst { case a: java.net.InetSocketAddress => a.getPort }
+      .getOrElse(throw new IllegalStateException("Server is not listening on any TCP port"))
 
   def awaitTermination(): Unit =
     server.awaitTermination()
