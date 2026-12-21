@@ -50,14 +50,18 @@ private[httpd] object TlsFiles:
   )
 
   private def read(files: Tls.Files): Credentials =
-    val key = readKey(files.key)
-    val chain = readCertificates(files.cert)
-    checkMatch(key, chain.head, files)
-
     val keys = KeyStore.getInstance("PKCS12")
     keys.load(null, null)
-    keys.setKeyEntry("key", key, Array.emptyCharArray, chain.toArray)
-    val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm)
+    // in order: PKCS12 key stores keep it, and the key manager falls back to
+    // the first identity
+    for (identity, i) <- files.identities.zipWithIndex do
+      val key = readKey(identity.key)
+      val chain = readCertificates(identity.cert)
+      checkMatch(key, chain.head, identity)
+      keys.setKeyEntry(s"identity-$i", key, Array.emptyCharArray, chain.toArray)
+    // PKIX, not the default (SunX509): it chooses by SNI, and prefers
+    // certificates that haven't expired
+    val kmf = KeyManagerFactory.getInstance("PKIX")
     kmf.init(keys, Array.emptyCharArray)
 
     val trustManager = Option.when(files.clientCas.nonEmpty):
@@ -120,7 +124,7 @@ private[httpd] object TlsFiles:
         throw GeneralSecurityException(s"$path: unsupported key, only RSA, EC and EdDSA keys are supported")
 
   /** Check that `key` belongs to `cert`, by signing with the key. */
-  private def checkMatch(key: PrivateKey, cert: X509Certificate, files: Tls.Files): Unit =
+  private def checkMatch(key: PrivateKey, cert: X509Certificate, identity: Tls.Identity): Unit =
     val algorithm = key.getAlgorithm match
       case "RSA" => "SHA256withRSA"
       case "EC" => "SHA256withECDSA"
@@ -138,7 +142,7 @@ private[httpd] object TlsFiles:
         verifier.verify(signature)
       catch case _: GeneralSecurityException => false // e.g. a key of another type
     if !matches then
-      throw GeneralSecurityException(s"the key in ${files.key} doesn't match the certificate in ${files.cert}")
+      throw GeneralSecurityException(s"the key in ${identity.key} doesn't match the certificate in ${identity.cert}")
 
   // --- reloading -------------------------------------------------------------
 
@@ -146,7 +150,8 @@ private[httpd] object TlsFiles:
     * A failed reload is logged, and keeps the previous credentials.
     */
   private final class Watcher(files: Tls.Files)(reload: () => Unit) extends AutoCloseable:
-    private val paths = (files.key +: files.cert +: files.clientCas).map(_.toAbsolutePath)
+    private val paths =
+      (files.identities.flatMap(i => Seq(i.key, i.cert)) ++ files.clientCas).map(_.toAbsolutePath)
     private val service = FileSystems.getDefault.newWatchService()
     try
       // not the files themselves: Kubernetes swaps a symbolic link to their
@@ -168,7 +173,7 @@ private[httpd] object TlsFiles:
             next = service.poll(SettleMillis, TimeUnit.MILLISECONDS)
           try
             reload()
-            log.log(Level.INFO, s"reloaded TLS credentials from ${files.key} and ${files.cert}")
+            log.log(Level.INFO, s"reloaded TLS credentials: ${files.identities.map(_.cert).mkString(", ")}")
           catch
             case NonFatal(e) =>
               log.log(Level.WARNING, s"reloading TLS credentials failed, keeping the previous ones: ${e.getMessage}")

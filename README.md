@@ -1659,6 +1659,17 @@ val server = keg.Server(
 $ curl "https://localhost:8443/hello" --cacert creds/server-ca.crt
 hello world
 ```
+A server with certificates for several names can give several identities
+(each a key and a certificate): the one for the name the client asks for
+(SNI) is chosen, else the first.
+
+```scala
+keg.Tls.Files(Seq(
+  keg.Tls.Identity(Path.of("a.key"), Path.of("a.crt")),
+  keg.Tls.Identity(Path.of("b.key"), Path.of("b.crt"))
+))
+```
+
 Changes to the files are picked up automatically, for new connections. This
 means that if a certificate is updated (by an automated process for
 example), the new certificate will be seamlessly used and no restart of the

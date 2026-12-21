@@ -23,10 +23,14 @@ object TlsFilesTest extends TestSuite:
     * so that no session is resumed: every handshake checks the certificate.
     */
   private def client(ca: String, cert: Option[(String, String)] = None): SSLContext =
+    trusting(Seq(ca), cert)
+
+  private def trusting(trusted: Seq[String], cert: Option[(String, String)] = None): SSLContext =
     val cas = KeyStore.getInstance("PKCS12")
     cas.load(null, null)
-    cas.setCertificateEntry("ca", CertificateFactory.getInstance("X.509")
-      .generateCertificate(java.io.ByteArrayInputStream(resource(ca))))
+    for ca <- trusted do
+      cas.setCertificateEntry(ca, CertificateFactory.getInstance("X.509")
+        .generateCertificate(java.io.ByteArrayInputStream(resource(ca))))
     val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm)
     tmf.init(cas)
     val c = SSLContext.getInstance("TLS")
@@ -59,6 +63,21 @@ object TlsFilesTest extends TestSuite:
     finally c.close()
 
   private def subject(cert: X509Certificate) = cert.getSubjectX500Principal.getName
+
+  /** The subject of the certificate the server sends for `sni` (no SNI if
+    * `None`: Java sends none for an IP address).
+    */
+  private def served(port: Int, sni: Option[String]): String =
+    val socket = trusting(Seq("server-ca.crt", "client-ca.crt")).getSocketFactory
+      .createSocket("127.0.0.1", port).asInstanceOf[SSLSocket]
+    try
+      for name <- sni do
+        val p = socket.getSSLParameters
+        p.setServerNames(java.util.List.of(SNIHostName(name)))
+        socket.setSSLParameters(p)
+      socket.startHandshake()
+      subject(socket.getSession.getPeerCertificates.head.asInstanceOf[X509Certificate])
+    finally socket.close()
 
   /** Poll `f` until it succeeds, or fail after 10 seconds. */
   private def eventually[A](f: => A): A =
@@ -94,6 +113,22 @@ object TlsFilesTest extends TestSuite:
         val (_, certs) = get(port, client("server-ca.crt"))
         assert(certs.map(subject) == Seq("CN=localhost", "CN=server-ca"))
 
+    test("identities are chosen by SNI"):
+      // client.crt has no SAN: its name is its CN, "client"
+      val d = dir("server.key", "server.crt", "client.key", "client.crt")
+      val server = Tls.Identity(d.resolve("server.key"), d.resolve("server.crt"))
+      val client = Tls.Identity(d.resolve("client.key"), d.resolve("client.crt"))
+      withTlsServer(describe, Tls.Files(Seq(server, client))): port =>
+        assert(served(port, Some("localhost")) == "CN=localhost")
+        assert(served(port, Some("client")) == "CN=client")
+        // no match, or no SNI: the first identity
+        assert(served(port, Some("other.example")) == "CN=localhost")
+        assert(served(port, None) == "CN=localhost")
+      withTlsServer(describe, Tls.Files(Seq(client, server))): port =>
+        assert(served(port, Some("localhost")) == "CN=localhost")
+        assert(served(port, Some("other.example")) == "CN=client")
+        assert(served(port, None) == "CN=client")
+
     test("client CAs"):
       val d = dir("server.key", "server.crt", "server-ca.crt", "client-ca.crt")
       val files = Tls.Files(
@@ -123,6 +158,22 @@ object TlsFilesTest extends TestSuite:
         val certs = eventually(get(port, client("client-ca.crt"))._2)
         assert(certs.map(subject) == Seq("CN=client"))
 
+    test("reload with several identities"):
+      val d = dir("server.key", "server.crt", "client.key", "client.crt")
+      Files.write(d.resolve("other.key"), resource("server.key"))
+      Files.write(d.resolve("other.crt"), resource("server.crt"))
+      val files = Tls.Files(Seq(
+        Tls.Identity(d.resolve("client.key"), d.resolve("client.crt")),
+        Tls.Identity(d.resolve("other.key"), d.resolve("other.crt"))
+      ))
+      withTlsServer(describe, files): port =>
+        assert(served(port, Some("localhost")) == "CN=localhost")
+        // the second identity becomes another "client": no identity for
+        // localhost is left, it falls back to the first
+        replace(d, "other.key", "client.key")
+        replace(d, "other.crt", "client.crt")
+        eventually(assert(served(port, Some("localhost")) == "CN=client"))
+
     test("invalid files fail start"):
       def start(files: Tls.Files): Throwable =
         val server = HttpServer(describe, Seq(Listener.Tcp("127.0.0.1", 0, tls = Some(files))))
@@ -147,8 +198,11 @@ object TlsFilesTest extends TestSuite:
         val e = start(Tls.Files(d.resolve("ec.key"), d.resolve("server.crt")))
         assert(e.getMessage.contains("openssl pkcs8 -topk8 -nocrypt"))
 
-    test("client authentication needs CAs"):
+    test("validation"):
       val d = dir("server.key", "server.crt", "client-ca.crt")
       val (key, crt) = (d.resolve("server.key"), d.resolve("server.crt"))
-      assertThrows[IllegalArgumentException](Tls.Files(key, crt, clientAuth = ClientAuth.Required))
-      assertThrows[IllegalArgumentException](Tls.Files(key, crt, clientCas = Seq(d.resolve("client-ca.crt"))))
+      val identity = Seq(Tls.Identity(key, crt))
+      assertThrows[IllegalArgumentException](Tls.Files(identity, clientAuth = ClientAuth.Required))
+      assertThrows[IllegalArgumentException](Tls.Files(identity, clientCas = Seq(d.resolve("client-ca.crt"))))
+      assertThrows[IllegalArgumentException](Tls.Files(key, crt, Seq.empty, ClientAuth.Requested))
+      assertThrows[IllegalArgumentException](Tls.Files(Seq.empty))

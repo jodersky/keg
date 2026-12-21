@@ -75,32 +75,42 @@ object Tls:
 
   /** TLS with credentials from PEM files, reloaded when they change.
     *
+    * The server has one or more identities, each a key and a certificate.
+    * For each connection, the identity is chosen by the name the client asks
+    * for (SNI) and the key types it supports: the first that matches, else
+    * the first identity. A certificate that has expired is only chosen if no
+    * other matches. A single identity with a certificate for several names
+    * (or a wildcard) serves them all.
+    *
     * The files are read when the server starts: a missing or invalid file
     * fails [[HttpServer.start]]. From then on, the directories of the files
     * are watched until the server stops. When something in them changes, all
     * files are read again and replace the credentials for new connections. If
-    * they are invalid, e.g. because the key no longer matches the
-    * certificate while the files are being replaced one by one, the previous
-    * credentials are kept (and a warning is logged) until the next change.
-    * This works for files replaced in place as well as for Kubernetes
-    * secrets, which swap a symbolic link to the directory of the files.
+    * any is invalid, e.g. because a key no longer matches its certificate
+    * while the files are being replaced one by one, all previous credentials
+    * are kept (and a warning is logged) until the next change. This works for
+    * files replaced in place as well as for Kubernetes secrets, which swap a
+    * symbolic link to the directory of the files.
     *
-    * @param key the server's private key, PKCS#8 (`BEGIN PRIVATE KEY`): RSA,
-    *   EC or EdDSA, unencrypted. Other formats can be converted with
-    *   `openssl pkcs8 -topk8 -nocrypt`.
-    * @param cert the server's certificate, followed by the intermediate
-    *   certificates of its chain, if any (e.g. a `fullchain.pem`)
+    * Client authentication is the same for all identities: the handshake
+    * can't depend on the name, which a client can change on a connection, by
+    * resuming a session or sending requests for another name (HTTP/2 shares
+    * a connection between names that a certificate covers). An application
+    * that treats names differently decides per request, e.g. with
+    * `ClientAuth.Requested` and a check of the certificate.
+    *
+    * @param identities the keys and certificates of the server, at least one
     * @param clientCas the certificates of the authorities trusted for client
     *   certificates. Each file can contain several certificates.
     * @param clientAuth whether to ask clients for a certificate. Requires
     *   `clientCas`, which are only used if clients are asked.
     */
   final case class Files(
-    key: Path,
-    cert: Path,
+    identities: Seq[Identity],
     clientCas: Seq[Path] = Seq.empty,
     clientAuth: ClientAuth = ClientAuth.Off
   ) extends Tls:
+    require(identities.nonEmpty, "at least one identity is required")
     require(
       clientAuth == ClientAuth.Off || clientCas.nonEmpty,
       s"client authentication ($clientAuth) requires clientCas"
@@ -109,6 +119,24 @@ object Tls:
       clientAuth != ClientAuth.Off || clientCas.isEmpty,
       "clientCas are only used with client authentication, set clientAuth"
     )
+
+  object Files:
+    /** A single identity, without client authentication. */
+    def apply(key: Path, cert: Path): Files = Files(Seq(Identity(key, cert)))
+
+    /** A single identity, with client authentication. */
+    def apply(key: Path, cert: Path, clientCas: Seq[Path], clientAuth: ClientAuth): Files =
+      Files(Seq(Identity(key, cert)), clientCas, clientAuth)
+
+  /** A key and its certificate, see [[Files]].
+    *
+    * @param key the private key, PKCS#8 (`BEGIN PRIVATE KEY`): RSA, EC or
+    *   EdDSA, unencrypted. Other formats can be converted with
+    *   `openssl pkcs8 -topk8 -nocrypt`.
+    * @param cert the certificate, followed by the intermediate certificates
+    *   of its chain, if any (e.g. a `fullchain.pem`)
+    */
+  final case class Identity(key: Path, cert: Path)
 
 /** Whether a TLS listener asks clients for a certificate. */
 enum ClientAuth:

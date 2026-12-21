@@ -83,8 +83,9 @@ All in `keg.httpd`:
   response.
 - `Listener.Tcp(host, port, tls = ...)` and `Listener.Unix(path, tls = ...)`.
   TLS, with ALPN for HTTP/2 (JVM only), from PEM files reloaded when they
-  change, `Tls.Files(key, cert, clientCas, clientAuth)`, or from an
-  `SSLContext`, `Tls.Context(sslContext, clientAuth, configure)`.
+  change, `Tls.Files(key, cert)` (or several identities chosen by SNI,
+  `Tls.Files(Seq(Tls.Identity(key, cert), ...), clientCas, clientAuth)`), or
+  from an `SSLContext`, `Tls.Context(sslContext, clientAuth, configure)`.
 - `Request`: `method()`, `target()` (raw, undecoded), `version()`,
   `headers()`, `remoteAddress()`, `tlsSession()`, `body(maxSize, timeout,
   minRate)` (read once, as a stream), `trailers()`.
