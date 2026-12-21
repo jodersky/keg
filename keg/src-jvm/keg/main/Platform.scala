@@ -17,7 +17,7 @@ object Platform:
 
   /** TLS settings for an httpd listener. */
   def httpdTls(key: Path, cert: Path, clientCa: Option[Path]): keg.httpd.Tls =
-    keg.httpd.Tls(
+    keg.httpd.Tls.Context(
       Ssl.mkSslContext(key, cert, clientCa),
       // the application decides what a missing certificate means
       if clientCa.isDefined then keg.httpd.ClientAuth.Requested else keg.httpd.ClientAuth.Off

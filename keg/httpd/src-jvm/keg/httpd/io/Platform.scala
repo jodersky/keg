@@ -34,13 +34,19 @@ private[httpd] object Platform:
         throw e
     ChannelListener(ch, tcp = false)
 
+  /** Load the credentials of `files`, and reload them when they change
+    * until the returned watcher is closed.
+    */
+  def loadTls(files: Tls.Files): (Tls.Context, AutoCloseable) =
+    TlsFiles.load(files)
+
   /** Wrap `socket` in TLS, as a server, and do the handshake.
     *
     * @param http2 whether to offer HTTP/2 with ALPN
     * @return the socket, the session, and the protocol chosen with ALPN
     *   (empty if the client didn't ask)
     */
-  def startTls(socket: StreamSocket, tls: Tls, http2: Boolean): (StreamSocket, Option[javax.net.ssl.SSLSession], String) =
+  def startTls(socket: StreamSocket, tls: Tls.Context, http2: Boolean): (StreamSocket, Option[javax.net.ssl.SSLSession], String) =
     val engine = tls.context.createSSLEngine()
     engine.setUseClientMode(false)
     val params = engine.getSSLParameters

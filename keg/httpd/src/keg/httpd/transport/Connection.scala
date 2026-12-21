@@ -16,7 +16,7 @@ import keg.httpd.io.*
   */
 private[httpd] final class Connection(
   socket: StreamSocket,
-  tls: Option[Tls],
+  tls: Option[Tls.Context],
   handler: (Request, Response) => Unit,
   config: ServerConfig,
   watchdog: Watchdog,

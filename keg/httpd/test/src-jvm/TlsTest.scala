@@ -68,7 +68,7 @@ object TlsTest extends TestSuite:
 
   def withTlsServer[A](
     handler: (Request, Response) => Unit = echo,
-    tls: Tls = Tls(serverContext),
+    tls: Tls = Tls.Context(serverContext),
     config: ServerConfig = ServerConfig()
   )(f: Int => A): A =
     val server = HttpServer(handler, Seq(Listener.Tcp("127.0.0.1", 0, tls = Some(tls))), config)
@@ -183,7 +183,7 @@ object TlsTest extends TestSuite:
         assert(post.body == big)
 
     test("TLS 1.2"):
-      withTlsServer(describe, Tls(serverContext, configure = _.setProtocols(Array("TLSv1.2")))): port =>
+      withTlsServer(describe, Tls.Context(serverContext, configure = _.setProtocols(Array("TLSv1.2")))): port =>
         val c = TlsClient(port)
         c.send("GET / HTTP/1.1\r\nhost: x\r\n\r\n")
         assert(c.readResponse()._2("x-protocol") == "TLSv1.2")
@@ -237,7 +237,7 @@ object TlsTest extends TestSuite:
 
     test("client certificates"):
       test("requested"):
-        withTlsServer(describe, Tls(serverContext, ClientAuth.Requested)): port =>
+        withTlsServer(describe, Tls.Context(serverContext, ClientAuth.Requested)): port =>
           val anonymous = TlsClient(port)
           anonymous.send("GET / HTTP/1.1\r\nhost: x\r\n\r\n")
           assert(anonymous.readResponse()._2("x-peer") == "none")
@@ -245,7 +245,7 @@ object TlsTest extends TestSuite:
           known.send("GET / HTTP/1.1\r\nhost: x\r\n\r\n")
           assert(known.readResponse()._2("x-peer") == "CN=client")
       test("required"):
-        withTlsServer(describe, Tls(serverContext, ClientAuth.Required)): port =>
+        withTlsServer(describe, Tls.Context(serverContext, ClientAuth.Required)): port =>
           val known = TlsClient(port, clientContext(withCert = true))
           known.send("GET / HTTP/1.1\r\nhost: x\r\n\r\n")
           assert(known.readResponse()._2("x-peer") == "CN=client")
@@ -359,7 +359,7 @@ object TlsTest extends TestSuite:
             c.await(CloseNotify)
           finally c.close()
       test("when the server stops"):
-        val server = HttpServer(echo, Seq(Listener.Tcp("127.0.0.1", 0, tls = Some(Tls(serverContext)))))
+        val server = HttpServer(echo, Seq(Listener.Tcp("127.0.0.1", 0, tls = Some(Tls.Context(serverContext)))))
         server.start()
         try
           val c = SClient(server.boundAddresses.head.asInstanceOf[InetSocketAddress].getPort)

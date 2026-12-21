@@ -82,8 +82,9 @@ All in `keg.httpd`:
   every request, on the connection's thread, and returns once it has sent its
   response.
 - `Listener.Tcp(host, port, tls = ...)` and `Listener.Unix(path, tls = ...)`.
-  `Tls(sslContext, clientAuth, configure)` enables TLS, with ALPN for HTTP/2
-  (JVM only).
+  TLS, with ALPN for HTTP/2 (JVM only), from PEM files reloaded when they
+  change, `Tls.Files(key, cert, clientCas, clientAuth)`, or from an
+  `SSLContext`, `Tls.Context(sslContext, clientAuth, configure)`.
 - `Request`: `method()`, `target()` (raw, undecoded), `version()`,
   `headers()`, `remoteAddress()`, `tlsSession()`, `body(maxSize, timeout,
   minRate)` (read once, as a stream), `trailers()`.

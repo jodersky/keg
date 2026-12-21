@@ -44,8 +44,14 @@ private[httpd] object Platform:
   def startThread(name: String)(body: => Unit): Thread =
     Thread.ofPlatform().name(name).daemon(true).start(() => body)
 
-  /** Unreachable: a `Tls` can't be created on Scala Native (see [[Tls]]). */
-  def startTls(socket: StreamSocket, tls: Tls, http2: Boolean): (StreamSocket, Option[javax.net.ssl.SSLSession], String) =
+  /** Scala Native has no TLS implementation (see [[Tls]]). */
+  def loadTls(files: Tls.Files): (Tls.Context, AutoCloseable) =
+    throw new UnsupportedOperationException("TLS is not supported on Scala Native")
+
+  /** Unreachable: a `Tls.Context` can't be created on Scala Native (see
+    * [[Tls]]), and `loadTls` fails.
+    */
+  def startTls(socket: StreamSocket, tls: Tls.Context, http2: Boolean): (StreamSocket, Option[javax.net.ssl.SSLSession], String) =
     throw new UnsupportedOperationException("TLS is not supported on Scala Native")
 
   def listenTcp(host: String, port: Int, backlog: Int): ListeningSocket =

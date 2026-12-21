@@ -34,7 +34,8 @@ enum Listener:
   def tls: Option[Tls]
 
 /** TLS settings of a listener. Only supported on the JVM: Scala Native has no
-  * TLS implementation, and programs that create a `Tls` don't link.
+  * TLS implementation. There, programs that create a [[Tls.Context]] don't
+  * link, and a listener with [[Tls.Files]] fails to start.
   *
   * The handshake runs on the connection's thread, and must finish within the
   * server's `headerTimeout`. A failed handshake closes the connection. The
@@ -43,25 +44,68 @@ enum Listener:
   * ALPN: `h2` (unless HTTP/2 is disabled, see [[Http2Config]]) and
   * `http/1.1` are offered to clients that ask for a protocol; a client that
   * only accepts others fails the handshake.
-  *
-  * @param context provides the server's keys and the certificates trusted for
-  *   client authentication. Its key manager also chooses the certificate by
-  *   server name (SNI), and can be replaced to reload certificates.
-  * @param clientAuth whether to ask clients for a certificate
-  * @param configure adjusts the parameters of each connection, e.g. protocols
-  *   or cipher suites, after httpd has set client authentication and ALPN
   */
-final class Tls(
-  val context: javax.net.ssl.SSLContext,
-  val clientAuth: ClientAuth = ClientAuth.Off,
-  val configure: javax.net.ssl.SSLParameters => Unit = Tls.keepParameters
-)
+sealed trait Tls
 
-// Not a case class, and no lambda over SSL types: Scala Native refuses to
-// link code that uses javax.net.ssl, even code that never runs. Shared code
-// only passes these types around, so that servers without TLS link.
+// No case class and no lambda over SSL types: Scala Native refuses to link
+// code that uses javax.net.ssl, even code that never runs. Shared code only
+// passes these types around, so that servers without TLS link.
 object Tls:
   private val keepParameters: Any => Unit = _ => ()
+
+  /** TLS with credentials from an `SSLContext`, for full control.
+    *
+    * @param context provides the server's keys and the certificates trusted
+    *   for client authentication. Its key manager also chooses the
+    *   certificate by server name (SNI), and can be replaced to reload
+    *   certificates.
+    * @param clientAuth whether to ask clients for a certificate
+    * @param configure adjusts the parameters of each connection, e.g.
+    *   protocols or cipher suites, after httpd has set client authentication
+    *   and ALPN
+    */
+  final class Context(
+    val context: javax.net.ssl.SSLContext,
+    val clientAuth: ClientAuth = ClientAuth.Off,
+    val configure: javax.net.ssl.SSLParameters => Unit = keepParameters
+  ) extends Tls
+
+  /** TLS with credentials from PEM files, reloaded when they change.
+    *
+    * The files are read when the server starts: a missing or invalid file
+    * fails [[HttpServer.start]]. From then on, the directories of the files
+    * are watched until the server stops. When something in them changes, all
+    * files are read again and replace the credentials for new connections. If
+    * they are invalid, e.g. because the key no longer matches the
+    * certificate while the files are being replaced one by one, the previous
+    * credentials are kept (and a warning is logged) until the next change.
+    * This works for files replaced in place as well as for Kubernetes
+    * secrets, which swap a symbolic link to the directory of the files.
+    *
+    * @param key the server's private key, PKCS#8 (`BEGIN PRIVATE KEY`): RSA,
+    *   EC or EdDSA, unencrypted. Other formats can be converted with
+    *   `openssl pkcs8 -topk8 -nocrypt`.
+    * @param cert the server's certificate, followed by the intermediate
+    *   certificates of its chain, if any (e.g. a `fullchain.pem`)
+    * @param clientCas the certificates of the authorities trusted for client
+    *   certificates. Each file can contain several certificates.
+    * @param clientAuth whether to ask clients for a certificate. Requires
+    *   `clientCas`, which are only used if clients are asked.
+    */
+  final case class Files(
+    key: Path,
+    cert: Path,
+    clientCas: Seq[Path] = Seq.empty,
+    clientAuth: ClientAuth = ClientAuth.Off
+  ) extends Tls:
+    require(
+      clientAuth == ClientAuth.Off || clientCas.nonEmpty,
+      s"client authentication ($clientAuth) requires clientCas"
+    )
+    require(
+      clientAuth != ClientAuth.Off || clientCas.isEmpty,
+      "clientCas are only used with client authentication, set clientAuth"
+    )
 
 /** Whether a TLS listener asks clients for a certificate. */
 enum ClientAuth:
@@ -198,6 +242,7 @@ class HttpServer(
   private var started = false
   private var acceptors = Seq.empty[ListeningSocket]
   private var socketFiles = Seq.empty[Path] // Unix sockets to delete on stop
+  private var tlsWatchers = Seq.empty[AutoCloseable] // of Tls.Files, closed on stop
   private var acceptThreads = Seq.empty[Thread]
   private val connections = ConcurrentHashMap.newKeySet[Connection]()
   private val permits = Semaphore(config.maxConnections)
@@ -213,27 +258,40 @@ class HttpServer(
 
   /** Start serving HTTP requests.
     *
-    * @throws IOException if a listener can't be bound
+    * @throws IOException if a listener can't be bound, or the files of a
+    *   [[Tls.Files]] can't be read
+    * @throws java.security.GeneralSecurityException if the files of a
+    *   [[Tls.Files]] are invalid
     * @throws IllegalStateException if already started
     */
   def start(): Unit = synchronized:
     if started then throw new IllegalStateException("server already started")
     started = true
-    try
-      for l <- listeners do acceptors :+= bind(l)
-    catch
-      case e: IOException =>
-        closeListeners()
-        watchdog.stop()
-        terminated.countDown()
-        throw e
+    val contexts =
+      try
+        val cs = listeners.map(_.tls.map(loadTls))
+        for l <- listeners do acceptors :+= bind(l)
+        cs
+      catch
+        case e: Exception =>
+          closeListeners()
+          watchdog.stop()
+          terminated.countDown()
+          throw e
     live.set(acceptors.size)
     keepAlive = Thread.ofPlatform().name("httpd-server").daemon(false).start: () =>
       while terminated.getCount > 0 do
         try terminated.await()
         catch case _: InterruptedException => ()
-    acceptThreads = acceptors.zip(listeners).map: (a, l) =>
-      Platform.startThread(s"httpd-accept-${a.localAddress}")(acceptLoop(a, l.tls))
+    acceptThreads = acceptors.zip(contexts).map: (a, tls) =>
+      Platform.startThread(s"httpd-accept-${a.localAddress}")(acceptLoop(a, tls))
+
+  private def loadTls(tls: Tls): Tls.Context = tls match
+    case c: Tls.Context => c
+    case f: Tls.Files =>
+      val (c, watcher) = Platform.loadTls(f)
+      tlsWatchers :+= watcher
+      c
 
   private def bind(l: Listener): ListeningSocket = l match
     case Listener.Tcp(host, port, backlog, _) => Platform.listenTcp(host, port, queueLength(backlog))
@@ -266,6 +324,8 @@ class HttpServer(
 
   private def closeListeners(): Unit =
     acceptors.foreach(a => try a.close() catch case _: IOException => ())
+    tlsWatchers.foreach(w => try w.close() catch case _: Exception => ())
+    tlsWatchers = Seq.empty
     socketFiles.foreach(p => try Files.deleteIfExists(p) catch case _: IOException => ())
     socketFiles = Seq.empty
 
@@ -275,7 +335,7 @@ class HttpServer(
     */
   def boundAddresses: Seq[SocketAddress] = acceptors.map(_.localAddress)
 
-  private def acceptLoop(acceptor: ListeningSocket, tls: Option[Tls]): Unit =
+  private def acceptLoop(acceptor: ListeningSocket, tls: Option[Tls.Context]): Unit =
     try
       while !stopping do
         permits.acquire()
