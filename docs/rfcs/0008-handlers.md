@@ -1,7 +1,7 @@
 # RFC 8 - Handlers: several applications on one server
 
 status
-: proposed
+: implemented
 
 ## Overview
 

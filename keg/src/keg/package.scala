@@ -24,6 +24,7 @@ export keg.model.abort
 export keg.model.WsConnection
 
 export keg.main.Server
+export keg.main.Handler
 export keg.main.Secret
 export keg.main.Interceptor
 export keg.httpd.Listener

@@ -1,218 +1,40 @@
 package keg.main
 
-import keg.model.Request
-import keg.model.Response
-import keg.model.RawResponse
-import keg.model.Data
-import keg.model.Accept
-import keg.model.Route
-import keg.model.RouteMeta
-import keg.model.WsResponse
-import keg.main.DispatchTrie.DispatchLookup
-import keg.util.Util
-import java.util.concurrent.TimeoutException
+import keg.model.{Request, RawResponse, Route}
 
-/** A keg HTTP server, running on keg-httpd.
+/** A keg HTTP server: runs a handler on keg-httpd, see [[Handler]].
   *
-  * @param routes
-  *   The list of routes to serve.
-  * @param handleError
-  *   Renders the exceptions that escape a route: `keg.HttpException`s,
-  *   thrown by `keg.abort`, by the built-in parameter instances, or by the
-  *   request body (413), as well as any other exception, a bug. The server's
-  *   own rejections are `HttpException`s too: a request that matches no route
-  *   (404) or no method (405), or fails the CSRF or websocket origin check
-  *   (403). The server doesn't log exceptions itself: `handleError` decides.
-  *   The default, `Server.defaultHandleError`, logs them. Exceptions for a
-  *   client that is gone or too slow never reach it.
+  * `keg.Server(routes, ...)` serves one application; `new keg.Server(handler,
+  * ...)` runs any httpd handler, e.g. one that chooses among several
+  * applications per request.
+  *
+  * @param handler
+  *   Answers every request, see [[Handler]].
   * @param listeners
   *   The addresses to listen on, with TLS settings for HTTPS. See
   *   `keg.Listener` and `keg.Tls`.
-  * @param secrets
-  *   A list of secrets for signing cookies or sessions (not yet implemented).
-  *   The first secret is used for signing and verification, others for
-  *   verification.
-  * @param sessionMaxAgeSeconds
-  *   The maximum age of session cookies in seconds.
-  * @param flashMaxAgeSeconds
-  *   The maximum age of flash cookies in seconds.
-  * @param csrfAllowedOrigins
-  *   A set of allowed origins for CSRF protection.
   * @param config
   *   The settings of the HTTP server: limits (e.g. the default maximum size
   *   of request bodies), timeouts, HTTP/2. See `keg.httpd.ServerConfig`.
   */
-case class Server(
-    val routes: Seq[Route],
-    handleError: (Request, Throwable) => RawResponse = Server.defaultHandleError,
-    listeners: Seq[keg.httpd.Listener] = Seq(keg.httpd.Listener.Tcp(port = 8080)),
-    debugMode: Boolean = Server.debugFromEnv,
-    secrets: Seq[String] = Seq.empty,
-    sessionMaxAgeSeconds: Int = 3600,
-    flashMaxAgeSeconds: Int =
-      60, // flash cookies last for 1 minute, they're consumed on read anyway, so no need to last longer
-    csrfAllowedOrigins: Set[String] = Set.empty,
-    interceptors: Seq[Interceptor] = Seq.empty,
-    debugInterceptors: Seq[Interceptor] = Seq(Reloader),
-    config: keg.httpd.ServerConfig = keg.httpd.ServerConfig()
+class Server(
+    val handler: (keg.httpd.Request, keg.httpd.Response) => Unit,
+    val listeners: Seq[keg.httpd.Listener] = Seq(keg.httpd.Listener.Tcp(port = 8080)),
+    val config: keg.httpd.ServerConfig = keg.httpd.ServerConfig()
 ):
-  // scribe.info(s"Debug mode: $debugMode")
-  // scribe.info(s"Initializing Keg Server with ${routes.size} routes")
+  private lazy val server = keg.httpd.HttpServer(handler, listeners, config)
 
-  private val runtimeSecrets: Seq[Array[Byte]] =
-    if secrets.nonEmpty then
-      secrets.map(Secret.check)
-    else if debugMode then
-      scribe.warn("No secrets provided for server in debug mode, using random persisted secret.")
-      Seq(Secret.check(Secret.persistent()))
-    else
-      scribe.warn("No secrets provided for server, using random secret. This means that sessions and flash will not be valid across server restarts, and any existing cookies will be invalidated!")
-      Seq(Secret.check(Secret.random()))
-
-  private val dispatch = RouteDispatch()
-
-  private val activeInterceptors =
-    if debugMode then interceptors ++ debugInterceptors
-    else interceptors
-
-  for route <- activeInterceptors.flatMap(_.routes) ++ routes do
-    dispatch.add(route)
-
-  private val interceptorFn =
-    Interceptor.compose(activeInterceptors)
-
-  private def reject(req: Request, code: Int, message: String): RawResponse =
-    handleError(req, keg.model.HttpException(code, message))
-
-  // invokes the route, and handleError if needed
-  private def invoke(ep: Route, req: Request): RawResponse =
-    // Websocket handshakes are checked by their origin instead of the CSRF
-    // check: they are GET requests over HTTP/1.1, which it would let through,
-    // and CONNECT requests over HTTP/2. Only a request that is a handshake
-    // (`isWebsocket`) can open a websocket.
-    if req.isWebsocket then
-      if !WebAppUtil.checkWebsocketOrigin(req.headers, csrfAllowedOrigins) then
-        reject(req, 403, "Cross-origin websocket handshake rejected")
-      else run(ep, req)
-    else if !WebAppUtil.checkCsrf(req.method, req.headers, csrfAllowedOrigins) then
-      reject(req, 403, "CSRF validation failed")
-    else run(ep, req)
-
-  private def run(ep: Route, req: Request): RawResponse =
-    try ep.invoke(req)
-    catch
-      // the client is gone, or too slow: nothing to answer. httpd handles
-      // them (and doesn't log them as errors).
-      case e @ (_: keg.httpd.ConnectionClosedException | _: keg.httpd.StreamResetException |
-          _: keg.httpd.IoTimeoutException) =>
-        throw e
-      case scala.util.control.NonFatal(e) =>
-        handleError(req, e)
-
-  private val handlerFunc: Request => RawResponse = (req0: Request) =>
-    scribe.debug(s"Received request: ${req0.method} ${req0.path}")
-    val sessionData = req0.cookies.get("_session") match
-      case None => Map.empty[String, String]
-      case Some(cookie) =>
-        WebAppUtil.verifyMap(cookie.value, runtimeSecrets)
-
-    val flashData = req0.cookies.get("_flash") match
-      case None => Map.empty[String, String]
-      case Some(cookie) =>
-        WebAppUtil.verifyMap(cookie.value, runtimeSecrets)
-
-    val decodedPathSegments = Util.splitPath(req0.path)
-
-    val accept = if req0.isWebsocket then Accept.Websocket else Accept.Method(req0.method)
-    val lookupResult = dispatch.lookup(decodedPathSegments, accept)
-
-    val response0 = lookupResult match
-      case None =>
-        val req = req0.copy(session = sessionData, flash = flashData)
-        if dispatch.matchesPath(decodedPathSegments) then
-          reject(req, 405, "Method Not Allowed")
-        else
-          reject(req, 404, s"No route for ${req0.path}")
-      case Some(result) =>
-        val req = req0.copy(
-          pathParams = result.bindings,
-          remainingPathSegments = result.remainingPathSegments,
-          session = sessionData,
-          flash = flashData
-        )
-        interceptorFn(req, result.ep, invoke(result.ep, _))
-
-    val response = response0 match
-      case simple: keg.model.Response[keg.model.Data] =>
-        val extraCookies = collection.mutable.ListBuffer.empty[keg.model.Cookie]
-
-        if simple.session != null then
-          if simple.session.nonEmpty then
-            extraCookies += keg.model.Cookie(
-              name = "_session",
-              value = WebAppUtil.signMap(
-                simple.session,
-                System.currentTimeMillis() / 1000L + sessionMaxAgeSeconds,
-                runtimeSecrets.head
-              ),
-              path = "/",
-              httpOnly = true,
-              sameSite = "Lax",
-              maxAge = sessionMaxAgeSeconds
-            )
-          else if req0.cookies.contains("_session") then
-            extraCookies += keg.model.Cookie(
-              name = "_session",
-              value = "",
-              path = "/",
-              maxAge = 0 // delete cookie
-            )
-
-        if simple.flash != null then
-          if simple.flash.nonEmpty then
-            extraCookies += keg.model.Cookie(
-              name = "_flash",
-              value = WebAppUtil.signMap(
-                simple.flash,
-                System.currentTimeMillis() / 1000L + flashMaxAgeSeconds,
-                runtimeSecrets.head
-              ),
-              path = "/",
-              httpOnly = true,
-              sameSite = "Lax",
-              maxAge = flashMaxAgeSeconds
-            )
-          else if req0.cookies.contains("_flash") then
-            extraCookies += keg.model.Cookie(
-              name = "_flash",
-              value = "",
-              path = "/",
-              maxAge = 0 // delete cookie
-            )
-
-        simple.copy(cookies = simple.cookies ++ extraCookies)
-      // the session and flash can't be set: they're cookies of a response
-      case other: (WsResponse | keg.model.HttpExchangeResponse) =>
-        other
-
-    response
-
-  private lazy val server = keg.httpd.HttpServer(Httpd.handler(handlerFunc), listeners, config)
+  /** The same server, with other settings: e.g. to run it on other listeners. */
+  def copy(
+      handler: (keg.httpd.Request, keg.httpd.Response) => Unit = this.handler,
+      listeners: Seq[keg.httpd.Listener] = this.listeners,
+      config: keg.httpd.ServerConfig = this.config
+  ): Server = new Server(handler, listeners, config)
 
   def start(): Unit =
-    if activeInterceptors.nonEmpty then
-      scribe.debug("Active interceptors: " + activeInterceptors.map(_.toString()).mkString("\n- ", "\n- ", ""))
-    else
-      scribe.debug("No interceptors active")
-
     scribe.debug(s"Starting Keg server")
     server.start()
-
-    val listenerInfo = Httpd.urls(server, listeners).mkString(", ")
-    if debugMode then
-      scribe.warn(s"Keg server in DEBUG mode listening on $listenerInfo")
-    else
-      scribe.info(s"Keg server listening on $listenerInfo")
+    scribe.info(s"Keg server listening on ${Httpd.urls(server, listeners).mkString(", ")}")
 
   /** The port of the first TCP listener, as bound (e.g. for port 0). */
   def serverPort(): Int =
@@ -232,15 +54,27 @@ case class Server(
 
 object Server:
 
-  def debugFromEnv = sys.env.isDefinedAt("KEG_DEBUG") || sys.env.isDefinedAt("DEBUG")
-
-  /** The default `handleError`: responds to a `keg.HttpException` with its
-    * message and code, and logs any other exception, responding with
-    * "Internal Server Error" (never with the exception's message).
+  /** A server for one application: `keg.Handler(routes, ...)` with the
+    * application settings, see [[Handler]] for their meaning.
     */
-  def defaultHandleError(req: Request, error: Throwable): RawResponse = error match
-    case e: keg.model.HttpException =>
-      Response(e.message, e.code)
-    case e =>
-      scribe.error(s"Unhandled exception processing ${req.method} ${req.path}", e)
-      Response("Internal Server Error", 500)
+  def apply(
+      routes: Seq[Route],
+      handleError: (Request, Throwable) => RawResponse = Handler.defaultHandleError,
+      listeners: Seq[keg.httpd.Listener] = Seq(keg.httpd.Listener.Tcp(port = 8080)),
+      debugMode: Boolean = Handler.debugFromEnv,
+      secrets: Seq[String] = Seq.empty,
+      sessionMaxAgeSeconds: Int = 3600,
+      flashMaxAgeSeconds: Int = 60,
+      csrfAllowedOrigins: Set[String] = Set.empty,
+      interceptors: Seq[Interceptor] = Seq.empty,
+      debugInterceptors: Seq[Interceptor] = Seq(Reloader),
+      config: keg.httpd.ServerConfig = keg.httpd.ServerConfig()
+  ): Server =
+    new Server(
+      Handler(
+        routes, handleError, debugMode, secrets, sessionMaxAgeSeconds, flashMaxAgeSeconds,
+        csrfAllowedOrigins, interceptors, debugInterceptors
+      ),
+      listeners,
+      config
+    )

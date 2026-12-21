@@ -48,6 +48,7 @@ mvn"io.crashbox::keg-contrib:0.3.0"
 - [Cookies, session, and flash data](#cookies-session-and-flash-data)
 - [TLS and mTLS](#tls-and-mtls)
 - [Raw routes](#raw-routes)
+- [Several applications on one server](#several-applications-on-one-server)
 - [Interceptors](#interceptors)
 - [Forms](#forms)
 - [JSON](#json)
@@ -117,6 +118,10 @@ mvn"io.crashbox::keg-contrib:0.3.0"
 ### Raw routes
 
 [include:routes]
+
+### Several applications on one server
+
+[include:handlers]
 
 ### Interceptors
 

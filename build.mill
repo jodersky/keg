@@ -367,6 +367,7 @@ def exampleProjects: Seq[DocumentedExample] = Seq(
   build.examples.sessionflash.jvm,
   build.examples.interceptors.jvm,
   build.examples.routes,
+  build.examples.handlers,
   build.examples.tls,
   build.examples.configtraits.jvm,
   build.examples.state.jvm,
